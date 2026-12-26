@@ -66,6 +66,25 @@ pub fn path_denied(path: &str) -> bool {
         .any(|root| path_under_prefix(path, root))
 }
 
+/// Check whether an image reference pins a lowercase sha256 digest.
+pub fn is_valid_pinned_image(image: &str) -> bool {
+    let Some((repository, digest)) = image.rsplit_once("@sha256:") else {
+        return false;
+    };
+    if repository.is_empty()
+        || repository.contains('@')
+        || repository
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return false;
+    }
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Validate one allowed read path prefix.
 pub fn validate_allowed_read_path(path: &str) -> Result<(), CoreError> {
     let trimmed = path.trim();
