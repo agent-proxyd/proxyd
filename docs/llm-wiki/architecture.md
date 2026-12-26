@@ -8,40 +8,46 @@ See [diagrams.md](diagrams.md) for Mermaid JS views.
 The Rust workspace holds these crates:
 
 - `crates/proxyd-core`: synchronous types, handle state, provider traits, validation, task/result protocol, and minion Job manifest.
-- `crates/proxyd-cmd`: master binary, config loading, MCP adapter, HTTP/stdio serving, audit.
-- `crates/proxyd-provider-openbao`: optional HTTP client for the OpenBao approval plugin.
+- `crates/proxyd-cmd`: master binary, config loading, provider selection, MCP adapter, HTTP/stdio serving, audit.
+- `crates/proxyd-provider-openbao`: optional HTTP provider adapter behind the `openbao` Cargo feature.
 - `crates/proxyd-minion`: one-shot worker that reads one task file, runs one command, and writes one bounded result JSON.
 
 The master speaks MCP over HTTP and stdio.
 It maps one bearer credential to one enrolled agent.
 The MCP tools are `request_approval`, `poll_approval`, and `read_secret`.
 
-The current alpha code still requires the OpenBao approval plugin.
+The default build includes the OpenBao approval provider.
+The config selects one approval provider and one credential provider.
+The master refuses startup when either provider selection is missing.
+A build without the `openbao` feature has no OpenBao dependency.
 The master reads an enrollment token file for each agent.
-The master logs in to the plugin and polls for a decision.
-The issued token stays in the master.
-The current executor is the OpenBao secret reader.
-It calls OpenBao from the master process.
+The master asks the approval provider and polls for a decision.
+The approved grant stays in the master.
+The credential provider resolves the grant into the target credential.
+The OpenBao adapter calls OpenBao from the master process.
 
 `proxyd-core` holds a minion Job manifest template and catalog types.
 `proxyd-minion` runs one verified task with bounded output and a hard timeout.
 No code creates Jobs, manages a queue, collects minion results, or cleans up yet.
 The minion Job template is an example only.
 
-## Target provider model
+## Provider model
 
 The core uses two provider interfaces:
 
 - The approval and policy provider returns a decision and a short-lived grant.
 - The credential provider resolves or exchanges the grant for a target credential.
 
-The OpenBao plugin is one optional approval and policy provider.
+The provider config selects one approval provider and one credential provider.
+The master refuses startup when either provider selection is missing.
+The OpenBao adapter is optional in the build and selected in config.
 The OpenBao adapter maps agent records, scopes, claims, policies, and limits to the core contract.
-The core must not import plugin code or require an OpenBao mount.
+The core does not import plugin code or require an OpenBao mount.
 A plugin-free deployment needs another approval provider and another credential provider.
+Fake providers run the core in tests.
 MCP is one adapter. HTTP and CLI adapters can follow.
 
-The master holds approved tokens and target credentials.
+The master holds approved grants and target credentials.
 The minion gets one task and one short-lived credential.
 The master deletes the credential after the command.
 The agent gets only the handle and the bounded result.
@@ -72,26 +78,27 @@ The agent gets only the handle and the bounded result.
 
 | Path | Responsibility |
 | --- | --- |
-| `crates/proxyd-core/src/config.rs` | Typed config and minion types. |
+| `crates/proxyd-core/src/config.rs` | Typed core config, provider selection, and minion types. |
 | `crates/proxyd-core/src/handle.rs` | Handle lifecycle state machine. |
-| `crates/proxyd-core/src/provider.rs` | Approval and secret reader traits. |
+| `crates/proxyd-core/src/provider.rs` | Approval and credential provider traits. |
 | `crates/proxyd-core/src/validation.rs` | Scope, path, and claim validation. |
 | `crates/proxyd-core/src/minion.rs` | Scope-to-type mapping and Job template. |
 | `crates/proxyd-core/src/task.rs` | Minion task and result types with validation. |
 | `crates/proxyd-minion/src/lib.rs` | Bounded one-shot command execution and process cleanup. |
 | `crates/proxyd-cmd/src/server.rs` | Agents, handles, rate limits, tool operations. |
+| `crates/proxyd-cmd/src/providers.rs` | Provider selection and construction. |
 | `crates/proxyd-cmd/src/mcp.rs` | MCP JSON-RPC, HTTP router, stdio server. |
 | `crates/proxyd-cmd/src/config.rs` | Config file and secret permission checks. |
 | `crates/proxyd-cmd/src/serve.rs` | HTTP, TLS, and mTLS serving. |
 | `crates/proxyd-cmd/src/audit.rs` | Structured audit lines. |
-| `crates/proxyd-provider-openbao/src/lib.rs` | OpenBao login, poll, and secret read client. |
+| `crates/proxyd-provider-openbao/src/lib.rs` | OpenBao settings, login, poll, and credential resolve client. |
 | `deploy/k3s/proxyd-cmd.yaml` | Example Deployment, Service, NetworkPolicy. |
 | `deploy/k3s/minion/` | Example RBAC, NetworkPolicy, Job template. |
 
 ## Current limits
 
 - The current alpha master speaks MCP only.
-- The current alpha master requires the OpenBao approval plugin.
+- The default build includes the OpenBao provider. No non-OpenBao production provider exists yet.
 - The current executor runs in the master process.
 - No code creates Jobs, manages a queue, or collects minion results yet.
 - The minion runtime is not connected to the master yet.

@@ -12,12 +12,13 @@ pub mod secret;
 pub mod task;
 pub mod validation;
 
-pub use config::{AgentConfig, Config, MinionConfig, MinionType};
+pub use config::{AgentConfig, Config, MinionConfig, MinionType, ProvidersConfig};
 pub use error::CoreError;
 pub use handle::{HandleEntry, HandleStatus, PollStart};
 pub use minion::{minion_job_spec, MinionRequest, KNOWN_MINION_TYPES};
 pub use provider::{
-    ApprovalProvider, ApprovalRequest, ApprovalStart, PollResponse, ProviderError, SecretReader,
+    ApprovalProvider, ApprovalRequest, ApprovalStart, CredentialProvider, CredentialRequest,
+    PollResponse, ProviderError, TargetCredential,
 };
 pub use secret::SecretString;
 pub use task::{MinionResult, MinionTask, TaskStatus, MAX_TASK_BYTES, TASK_VERSION};

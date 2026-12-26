@@ -23,8 +23,10 @@ The executor runs in the master process.
 The minion Job manifest is a template only.
 No live cluster has verified the manifests.
 No real MCP client has verified interop.
-The current alpha code requires the OpenBao approval plugin.
-The target core must run without that plugin.
+The default build includes the OpenBao approval provider.
+The config selects one approval provider and one credential provider.
+The master refuses startup when either selection is missing.
+A build without the `openbao` feature has no OpenBao dependency.
 
 ## Trust boundary
 
@@ -37,8 +39,8 @@ One agent cannot use another agent handle.
 Each agent has a concurrency cap and a rate limit.
 One poll may be in flight for each handle.
 A handle expires at the approval timeout plus 5 minutes for collection.
-Expiry clears stored tokens and poll tokens.
-The agent never sees an enrollment token or an issued token.
+Expiry clears stored grants and poll tokens.
+The agent never sees an enrollment token, grant, or credential.
 
 ## Audit logs
 
@@ -52,6 +54,7 @@ The config file holds no secret value.
 It names secret files instead.
 Secret files have ownership and mode checks.
 The config file, its parent directory, and trusted files have ownership checks.
+Provider adapters validate their own settings and trusted files.
 The listener needs TLS or mTLS when the path needs it.
 Plain HTTP needs a loopback listener or `allow_plain_http`.
 A non-loopback plain listener needs a mesh-only network and a network policy.
@@ -67,12 +70,16 @@ Config and provider types stay explicitly typed.
 The master bounds input, reply, handle, and line sizes.
 The listener sets connection and request timeouts.
 
-## Target provider model
+## Provider model
 
-The target core uses one approval and policy provider and one credential provider.
+The core uses one approval and policy provider and one credential provider.
+The config selects each provider by name.
+The master refuses startup when either provider selection is missing.
 The OpenBao plugin is one optional approval and policy provider.
-The core must not import plugin code or require an OpenBao mount.
-The master holds approved tokens and target credentials.
+The OpenBao adapter is optional in the build and selected in config.
+The core does not import plugin code or require an OpenBao mount.
+A plugin-free deployment needs another approval provider and another credential provider.
+The master holds approved grants and target credentials.
 The minion gets one task and one short-lived credential.
 The master deletes the credential after the command.
 A failed job does not retry with a spent credential.

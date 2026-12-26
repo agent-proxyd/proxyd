@@ -12,6 +12,7 @@ workspace = true
 async-trait.workspace = true
 proxyd-core = { path = "../proxyd-core" }
 reqwest.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

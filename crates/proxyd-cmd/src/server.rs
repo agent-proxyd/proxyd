@@ -4,10 +4,9 @@ use std::time::{Duration, Instant};
 
 use proxyd_core::{
     path_denied, path_under_prefix, validate_claims, validate_scope, validate_secret_path,
-    AgentConfig, ApprovalProvider, ApprovalRequest, Config, CoreError, HandleEntry, HandleStatus,
-    PollStart, SecretReader, SecretString,
+    AgentConfig, ApprovalProvider, ApprovalRequest, Config, CoreError, CredentialProvider,
+    CredentialRequest, HandleEntry, HandleStatus, PollStart, SecretString,
 };
-use proxyd_provider_openbao::OpenBaoProvider;
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde_json::{json, Map, Value};
@@ -15,8 +14,9 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::audit::{AuditLogger, AuditSink};
-use crate::config::{check_listener_tls, validate_agents, validate_bao_addr};
+use crate::config::{check_listener_tls, validate_agents};
 use crate::error::{AppError, AppResult};
+use crate::providers::{self, Providers};
 
 /// Time after approval expiry when a handle remains open for collection.
 pub(crate) const HANDLE_COLLECT_GRACE: Duration = Duration::from_secs(5 * 60);
@@ -137,7 +137,7 @@ pub struct Server {
     pub(crate) handles: Mutex<HashMap<String, HandleEntry>>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) approval: Arc<dyn ApprovalProvider>,
-    pub(crate) secrets: Arc<dyn SecretReader>,
+    pub(crate) credentials: Arc<dyn CredentialProvider>,
     audit: AuditLogger,
 }
 
@@ -185,29 +185,52 @@ fn load_credential_hash(agent: &AgentConfig) -> AppResult<[u8; 32]> {
 }
 
 impl Server {
-    /// Build a server with the system clock and OpenBao provider.
+    /// Build a server with the configured providers and system clock.
     pub fn new(cfg: Config, audit: Arc<dyn AuditSink>) -> AppResult<Self> {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         Self::new_with_clock(cfg, audit, clock)
     }
 
-    /// Build a server with an explicit clock.
+    /// Build a server with the configured providers and an explicit clock.
     pub(crate) fn new_with_clock(
         cfg: Config,
         audit: Arc<dyn AuditSink>,
         clock: Arc<dyn Clock>,
     ) -> AppResult<Self> {
-        check_listener_tls(&cfg)?;
-        validate_bao_addr(&cfg.bao_addr)?;
-        validate_agents(&cfg)?;
+        let providers = providers::build(&cfg)?;
+        Self::new_with_providers_and_clock(cfg, audit, clock, providers)
+    }
 
-        let provider = Arc::new(OpenBaoProvider::new(
-            &cfg.bao_addr,
-            &cfg.effective_mount(),
-            &cfg.ca_cert_file,
-        )?);
-        let approval: Arc<dyn ApprovalProvider> = provider.clone();
-        let secrets: Arc<dyn SecretReader> = provider;
+    /// Build a server with explicit approval and credential providers.
+    pub fn new_with_providers(
+        cfg: Config,
+        audit: Arc<dyn AuditSink>,
+        approval: Arc<dyn ApprovalProvider>,
+        credential: Arc<dyn CredentialProvider>,
+    ) -> AppResult<Self> {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        Self::new_with_providers_and_clock(
+            cfg,
+            audit,
+            clock,
+            Providers {
+                approval,
+                credential,
+            },
+        )
+    }
+
+    pub(crate) fn new_with_providers_and_clock(
+        cfg: Config,
+        audit: Arc<dyn AuditSink>,
+        clock: Arc<dyn Clock>,
+        providers: Providers,
+    ) -> AppResult<Self> {
+        providers::validate_selection(&cfg)?;
+        check_listener_tls(&cfg)?;
+        validate_agents(&cfg)?;
+        let approval = providers.approval;
+        let credentials = providers.credential;
 
         let mut agents = BTreeMap::new();
         let mut seen_credentials: BTreeMap<[u8; 32], String> = BTreeMap::new();
@@ -237,7 +260,7 @@ impl Server {
             handles: Mutex::new(HashMap::new()),
             clock,
             approval,
-            secrets,
+            credentials,
             audit: AuditLogger::new(audit),
         })
     }
@@ -385,7 +408,7 @@ impl Server {
             agent_token: SecretString::new(enrollment.trim().to_string()),
             reason: reason.to_string(),
             scope: scope.to_string(),
-            claims,
+            claims: claims.clone(),
             requested_ttl_seconds: args
                 .get("requested_ttl_seconds")
                 .and_then(Value::as_f64)
@@ -426,6 +449,7 @@ impl Server {
                     agent.cfg.name.clone(),
                     scope.to_string(),
                     path.to_string(),
+                    claims,
                     start.request_id,
                     start.poll_token,
                     now,
@@ -564,7 +588,7 @@ impl Server {
             return Err(CoreError::PathNotAllowed.to_string());
         }
 
-        let token = {
+        let (grant, claims) = {
             let handles = lock(&self.handles);
             let Some(entry) = handles.get(handle) else {
                 return Err("handle not found".to_string());
@@ -572,16 +596,22 @@ impl Server {
             if entry.status != HandleStatus::Approved {
                 return Err("handle is not approved".to_string());
             }
-            let Some(token) = entry.token.clone() else {
+            let Some(grant) = entry.grant.clone() else {
                 return Err("handle is not approved".to_string());
             };
-            token
+            (grant, entry.claims.clone())
+        };
+        let request = CredentialRequest {
+            grant,
+            scope: scope.clone(),
+            path: path.to_string(),
+            claims,
         };
 
-        match self.secrets.read_secret(&token, path).await {
-            Ok(data) => {
+        match self.credentials.resolve_credential(request).await {
+            Ok(credential) => {
                 self.audit_log("read_secret", Some(agent), &scope, handle, "ok");
-                Ok(json!({"data": data}))
+                Ok(json!({"data": credential.into_value()}))
             }
             Err(_) => {
                 self.audit_log("read_secret", Some(agent), &scope, handle, "error");

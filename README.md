@@ -18,13 +18,14 @@ This repository is the Rust rewrite of the former `cmd-proxyd` Go baseline.
 The current alpha code has these limits:
 
 - The master speaks MCP only.
-- The master requires the OpenBao approval plugin as its provider.
+- The default build includes the OpenBao provider. No non-OpenBao production provider exists yet.
 - The executor runs in the master process.
 - The minion runtime exists, but no code creates Jobs, manages a queue, or collects minion results yet.
 - The generic `execute` tool and output logging policy are not built yet.
 
-The target design makes the OpenBao plugin optional.
+The OpenBao provider is optional in the build and in config.
 The core uses provider-neutral approval and credential interfaces.
+A fake provider pair runs the core in tests.
 MCP is one adapter.
 The master runs one one-shot `proxyd-minion` Job for each command.
 `proxyd-request` is a future service for general external requests.
@@ -34,8 +35,8 @@ The master runs one one-shot `proxyd-minion` Job for each command.
 | Path | Responsibility |
 | --- | --- |
 | `crates/proxyd-core/` | Synchronous types, handle state, provider traits, validation, audit rules. |
-| `crates/proxyd-cmd/` | Master daemon, MCP adapter, config, HTTP/stdio serving. |
-| `crates/proxyd-provider-openbao/` | Optional OpenBao HTTP provider adapter. |
+| `crates/proxyd-cmd/` | Master daemon, provider selection, MCP adapter, config, HTTP/stdio serving. |
+| `crates/proxyd-provider-openbao/` | Optional OpenBao HTTP provider adapter, enabled by the default `openbao` feature. |
 | `crates/proxyd-minion/` | One-shot worker that runs one bounded command task. |
 | `deploy/k3s/proxyd-cmd.yaml` | Example Deployment, Service, and NetworkPolicy. |
 | `deploy/k3s/minion/` | Example RBAC, NetworkPolicy, and Job template. |
@@ -48,6 +49,12 @@ The master runs one one-shot `proxyd-minion` Job for each command.
 nix develop --command cargo fmt --all -- --check
 nix develop --command cargo clippy --workspace --all-targets -- -D warnings
 nix develop --command cargo test --workspace
+```
+
+Check the master without the OpenBao provider:
+
+```fish
+nix develop --command cargo check -p proxyd-cmd --no-default-features
 ```
 
 Build the binary and OCI image:

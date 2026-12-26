@@ -50,58 +50,6 @@ fn listen_host(listen: &str) -> &str {
         .unwrap_or(listen)
 }
 
-/// Validate the OpenBao URL. HTTPS needs a host. HTTP must be loopback IP.
-pub fn validate_bao_addr(addr: &str) -> AppResult<()> {
-    let Some((scheme, rest)) = addr.split_once("://") else {
-        return Err(AppError::Message(format!(
-            "bao_addr {addr:?} is not a valid URL"
-        )));
-    };
-    if !matches!(scheme, "https" | "http") {
-        return Err(AppError::Message(format!(
-            "bao_addr {addr:?} is not a valid URL"
-        )));
-    }
-    let authority = rest.split('/').next().unwrap_or("");
-    if authority.is_empty() || authority.chars().any(char::is_whitespace) || authority.contains('@')
-    {
-        return Err(AppError::Message(format!(
-            "bao_addr {addr:?} is not a valid URL"
-        )));
-    }
-    let host = if let Some(after_bracket) = authority.strip_prefix('[') {
-        let Some((host, _)) = after_bracket.split_once(']') else {
-            return Err(AppError::Message(format!(
-                "bao_addr {addr:?} is not a valid URL"
-            )));
-        };
-        host
-    } else {
-        authority
-            .rsplit_once(':')
-            .map(|(host, _)| host)
-            .unwrap_or(authority)
-    };
-    if host.is_empty() {
-        return Err(AppError::Message(format!(
-            "bao_addr {addr:?} is not a valid URL"
-        )));
-    }
-    if scheme == "http" {
-        let Ok(ip) = host.parse::<IpAddr>() else {
-            return Err(AppError::Message(
-                "bao_addr must use https, or http on loopback only".to_string(),
-            ));
-        };
-        if !ip.is_loopback() {
-            return Err(AppError::Message(
-                "bao_addr must use https, or http on loopback only".to_string(),
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// Load and validate the config file and its secret file permissions.
 pub fn load_config(path: &Path) -> AppResult<Config> {
     check_trusted_file(path)?;
@@ -119,7 +67,7 @@ pub fn load_config(path: &Path) -> AppResult<Config> {
             }
         }
     }
-    for trusted in [&cfg.ca_cert_file, &cfg.tls_cert_file, &cfg.client_ca_file] {
+    for trusted in [&cfg.tls_cert_file, &cfg.client_ca_file] {
         if !trusted.is_empty() {
             check_trusted_file(Path::new(trusted))?;
         }

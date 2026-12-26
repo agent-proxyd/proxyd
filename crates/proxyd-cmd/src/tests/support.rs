@@ -11,7 +11,7 @@ use axum::http::{header, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use proxyd_core::{AgentConfig, Config};
+use proxyd_core::{AgentConfig, Config, ProvidersConfig};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -237,6 +237,21 @@ pub(crate) fn write_token(dir: &TempDir, name: &str, content: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
+pub(crate) fn openbao_providers(bao_url: &str) -> ProvidersConfig {
+    ProvidersConfig {
+        approval: "openbao".to_string(),
+        credential: "openbao".to_string(),
+        settings: BTreeMap::from([(
+            "openbao".to_string(),
+            json!({
+                "bao_addr": bao_url,
+                "mount": "auth/approval",
+                "ca_cert_file": ""
+            }),
+        )]),
+    }
+}
+
 pub(crate) fn base_config(bao_url: &str, token_a: &str, token_b: &str) -> Config {
     let mut paths_a = BTreeMap::new();
     paths_a.insert("read".to_string(), vec!["secret/data/app".to_string()]);
@@ -244,9 +259,7 @@ pub(crate) fn base_config(bao_url: &str, token_a: &str, token_b: &str) -> Config
     paths_b.insert("deploy".to_string(), vec!["secret/data/deploy".to_string()]);
     Config {
         listen: String::new(),
-        bao_addr: bao_url.to_string(),
-        mount: "auth/approval".to_string(),
-        ca_cert_file: String::new(),
+        providers: openbao_providers(bao_url),
         tls_cert_file: String::new(),
         tls_key_file: String::new(),
         client_ca_file: String::new(),

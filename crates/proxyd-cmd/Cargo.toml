@@ -9,6 +9,10 @@ repository.workspace = true
 name = "proxyd-cmd"
 path = "src/main.rs"
 
+[features]
+default = ["openbao"]
+openbao = ["dep:proxyd-provider-openbao"]
+
 [lints]
 workspace = true
 
@@ -19,7 +23,7 @@ axum-server.workspace = true
 clap.workspace = true
 hex.workspace = true
 proxyd-core = { path = "../proxyd-core" }
-proxyd-provider-openbao = { path = "../proxyd-provider-openbao" }
+proxyd-provider-openbao = { path = "../proxyd-provider-openbao", optional = true }
 rand.workspace = true
 rustix.workspace = true
 rustls.workspace = true

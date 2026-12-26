@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use serde::Serialize;
@@ -74,14 +75,16 @@ pub struct HandleEntry {
     pub scope: String,
     /// Requested secret path.
     pub path: String,
+    /// Approved claims.
+    pub claims: BTreeMap<String, String>,
     /// Provider request id.
     pub request_id: String,
     /// Provider poll token.
     pub poll_token: Option<SecretString>,
     /// Current status.
     pub status: HandleStatus,
-    /// Approved token, when present.
-    pub token: Option<SecretString>,
+    /// Approved grant, when present.
+    pub grant: Option<SecretString>,
     /// Handle creation time.
     pub created: Instant,
     /// Handle expiry time.
@@ -99,6 +102,7 @@ impl HandleEntry {
         agent: String,
         scope: String,
         path: String,
+        claims: BTreeMap<String, String>,
         request_id: String,
         poll_token: SecretString,
         created: Instant,
@@ -108,10 +112,11 @@ impl HandleEntry {
             agent,
             scope,
             path,
+            claims,
             request_id,
             poll_token: Some(poll_token),
             status: HandleStatus::Pending,
-            token: None,
+            grant: None,
             created,
             expires_at,
             polling: false,
@@ -127,7 +132,7 @@ impl HandleEntry {
         let was_done = self.done;
         self.status = HandleStatus::Expired;
         self.done = true;
-        self.token = None;
+        self.grant = None;
         self.poll_token = None;
         !was_done
     }
@@ -165,7 +170,7 @@ impl HandleEntry {
             self.done = true;
             self.poll_token = None;
             if self.status == HandleStatus::Approved {
-                self.token = response.token;
+                self.grant = response.grant;
             }
         }
         self.status

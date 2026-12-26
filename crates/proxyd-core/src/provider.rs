@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -40,8 +41,50 @@ pub struct ApprovalStart {
 pub struct PollResponse {
     /// Current handle status.
     pub status: HandleStatus,
-    /// Approved token, when approved.
-    pub token: Option<SecretString>,
+    /// Approved grant, when approved.
+    pub grant: Option<SecretString>,
+}
+
+/// One credential lookup for an approved grant.
+pub struct CredentialRequest {
+    /// Approved grant from the approval provider.
+    pub grant: SecretString,
+    /// Approved scope name.
+    pub scope: String,
+    /// Approved secret path or target.
+    pub path: String,
+    /// Approved claims.
+    pub claims: BTreeMap<String, String>,
+}
+
+/// One target credential resolved by a credential provider.
+/// It never prints its value in debug output.
+#[derive(Clone)]
+pub struct TargetCredential {
+    value: Value,
+}
+
+impl TargetCredential {
+    /// Wrap one resolved credential value.
+    pub fn new(value: Value) -> Self {
+        Self { value }
+    }
+
+    /// Borrow the resolved credential value for one use.
+    pub fn expose(&self) -> &Value {
+        &self.value
+    }
+
+    /// Return the resolved credential value.
+    pub fn into_value(self) -> Value {
+        self.value
+    }
+}
+
+impl fmt::Debug for TargetCredential {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("[redacted]")
+    }
 }
 
 /// Generic provider failure. Details do not reveal secrets.
@@ -81,9 +124,12 @@ pub trait ApprovalProvider: Send + Sync {
     ) -> Result<PollResponse, ProviderError>;
 }
 
-/// Credential reader interface for one approved secret path.
+/// Credential provider interface.
 #[async_trait]
-pub trait SecretReader: Send + Sync {
-    /// Read one secret path with an approved token.
-    async fn read_secret(&self, token: &SecretString, path: &str) -> Result<Value, ProviderError>;
+pub trait CredentialProvider: Send + Sync {
+    /// Resolve one target credential for an approved grant.
+    async fn resolve_credential(
+        &self,
+        request: CredentialRequest,
+    ) -> Result<TargetCredential, ProviderError>;
 }

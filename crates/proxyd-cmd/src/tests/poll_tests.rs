@@ -115,7 +115,7 @@ async fn read_secret_refuses_expired_approved_handle() {
     let handles = lock(&ctx.server.handles);
     let entry = handles.get(&handle).unwrap();
     assert_eq!(entry.status, HandleStatus::Expired);
-    assert!(entry.token.is_none());
+    assert!(entry.grant.is_none());
 }
 
 #[tokio::test]
@@ -144,7 +144,7 @@ async fn background_sweep_expires_handle_without_tool_call() {
     let handles = lock(&ctx.server.handles);
     let entry = handles.get(&handle).unwrap();
     assert_eq!(entry.status, HandleStatus::Expired);
-    assert!(entry.token.is_none());
+    assert!(entry.grant.is_none());
     let agent = ctx.server.agents.get("bot-a").unwrap();
     assert_eq!(agent.pending_count(), 0);
 }
@@ -237,7 +237,7 @@ async fn poll_does_not_overwrite_expired_handle() {
     let handles = lock(&server.handles);
     let entry = handles.get(&handle).unwrap();
     assert_eq!(entry.status, HandleStatus::Expired);
-    assert!(entry.token.is_none());
+    assert!(entry.grant.is_none());
     let agent = server.agents.get("bot-a").unwrap();
     assert_eq!(agent.pending_count(), 0);
 }
