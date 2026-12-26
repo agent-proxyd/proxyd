@@ -32,12 +32,18 @@ fn hash_hex(value: &str) -> String {
     hex::encode(digest)
 }
 
+fn free_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
 fn write_config(dir: &Path, bao_url: &str, listen: &str) -> PathBuf {
     let token = dir.join("bot-live.token");
     fs::write(&token, "enroll-live").unwrap();
     fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
     let cfg = json!({
         "listen": listen,
+        "metrics_listen": format!("127.0.0.1:{}", free_port()),
         "providers": {
             "approval": "openbao",
             "credential": "openbao",

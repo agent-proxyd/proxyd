@@ -8,6 +8,8 @@ Do not use it as a real policy source.
 ## Service
 
 The default listener is `0.0.0.0:8080`.
+The default metrics listener is `127.0.0.1:9091`.
+Set `--metrics-listen` to change the metrics listener.
 The Nix package is `.#proxyd-auditor`.
 The OCI image package is `.#proxyd-auditor-image`.
 
@@ -15,9 +17,23 @@ The OCI image package is `.#proxyd-auditor-image`.
 
 - `GET /healthz` returns `ok`.
 - `GET /requests` returns the bounded request log.
+- `GET /metrics` returns Prometheus text format on the metrics listener.
 - `POST /v1/auth/approval/login` accepts one OpenBao approval login body.
 - `POST /v1/auth/approval/poll` returns an approved grant for a valid poll token.
 - `GET /v1/secret/{*path}` returns one demo secret value for an issued grant.
+The main listener returns `404` for `/metrics`.
+
+## Metrics
+
+`proxyd_auditor_build_info{version}` is one build gauge.
+`proxyd_auditor_requests_total{request,outcome}` counts provider requests.
+`request` is `login`, `poll`, or `secret`.
+`outcome` is `ok`, `bad_json`, `invalid_request`, `forbidden`, or `bad_request`.
+The metrics hold no token, path, reason, request id, poll token, or grant.
+Keep the metrics listener on a loopback or private network.
+A cluster scrape can bind `0.0.0.0:9091` on the pod network only.
+Add `prometheus.io/scrape`, `prometheus.io/port`, and `prometheus.io/path` to the pod.
+Do not add the metrics port to a public Service or Ingress.
 
 ## Logging
 

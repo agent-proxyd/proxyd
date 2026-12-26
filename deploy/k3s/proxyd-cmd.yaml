@@ -15,6 +15,10 @@ spec:
     metadata:
       labels:
         app: proxyd-cmd
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9091"
+        prometheus.io/path: "/metrics"
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -31,6 +35,9 @@ spec:
           args: ["--config", "/etc/proxyd-cmd/config.json"]
           ports:
             - containerPort: 8471
+              name: http
+            - containerPort: 9091
+              name: metrics
           readinessProbe:
             httpGet:
               path: /healthz
@@ -95,6 +102,13 @@ spec:
               proxyd-client: "true"
       ports:
         - port: 8471
+    # Prometheus scrapes the private metrics port on the pod IP.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 9091
   egress:
     # OpenBao on the mesh. Edit the address range.
     - to:

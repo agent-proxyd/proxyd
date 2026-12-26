@@ -259,6 +259,7 @@ pub(crate) fn base_config(bao_url: &str, token_a: &str, token_b: &str) -> Config
     paths_b.insert("deploy".to_string(), vec!["secret/data/deploy".to_string()]);
     Config {
         listen: String::new(),
+        metrics_listen: String::new(),
         providers: openbao_providers(bao_url),
         tls_cert_file: String::new(),
         tls_key_file: String::new(),

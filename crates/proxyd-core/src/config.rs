@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
+/// Default metrics listener address.
+pub const DEFAULT_METRICS_LISTEN: &str = "127.0.0.1:9091";
+
 /// Configuration for the command proxy master.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -10,6 +13,10 @@ pub struct Config {
     /// Listener address.
     #[serde(default)]
     pub listen: String,
+
+    /// Metrics listener address.
+    #[serde(default)]
+    pub metrics_listen: String,
 
     /// Provider selection and provider-specific settings.
     #[serde(default)]
@@ -47,6 +54,15 @@ impl Config {
             "127.0.0.1:8471"
         } else {
             &self.listen
+        }
+    }
+
+    /// Return the configured metrics listen address or the loopback default.
+    pub fn effective_metrics_listen(&self) -> &str {
+        if self.metrics_listen.is_empty() {
+            DEFAULT_METRICS_LISTEN
+        } else {
+            &self.metrics_listen
         }
     }
 }

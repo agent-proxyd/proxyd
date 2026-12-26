@@ -36,6 +36,7 @@ fn audit_sink() -> Arc<dyn AuditSink> {
 fn proxy_cfg(listen: &str) -> Config {
     Config {
         listen: listen.to_string(),
+        metrics_listen: String::new(),
         providers: openbao_providers("https://bao.mesh.example:8200"),
         agents: vec![AgentConfig {
             name: "bot-a".to_string(),

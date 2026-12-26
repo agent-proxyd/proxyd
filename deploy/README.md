@@ -67,6 +67,7 @@ Hash one credential with `sha256sum` before use.
 ```json
 {
   "listen": "0.0.0.0:8471",
+  "metrics_listen": "127.0.0.1:9091",
   "providers": {
     "approval": "openbao",
     "credential": "openbao",
@@ -121,6 +122,29 @@ Each provider adapter validates its own settings.
 The OpenBao adapter requires HTTPS, or loopback HTTP, unless `allow_http` is true.
 Build without the `openbao` feature to remove the OpenBao dependency.
 Tests inject in-process fake providers.
+
+## Metrics
+
+The master serves Prometheus text format on `GET /metrics`.
+The default metrics listener is `127.0.0.1:9091`.
+Set `metrics_listen` in the config to change it.
+The metrics listener is separate from the MCP listener.
+The MCP listener returns `404` for `/metrics`.
+Metrics hold fixed counters only.
+They never hold a token, credential, reason, path, claim value, or handle.
+Keep the metrics listener on a loopback or private network.
+A cluster scrape can bind `0.0.0.0:9091` on the pod network only.
+Add `prometheus.io/scrape`, `prometheus.io/port`, and `prometheus.io/path` to the pod.
+Do not add the metrics port to a public Service or Ingress.
+
+Metrics:
+
+- `proxyd_cmd_build_info{version}` is one build gauge.
+- `proxyd_cmd_mcp_requests_total{method,outcome}` counts MCP requests.
+- `proxyd_cmd_mcp_tool_calls_total{tool,outcome}` counts MCP tool calls.
+- `proxyd_cmd_auth_refused_total` counts refused bearer credentials.
+- `proxyd_cmd_audit_events_total{event,status}` counts audit events.
+- `proxyd_cmd_handles_expired_total` counts expired handles.
 
 ## Logs
 
