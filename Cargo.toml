@@ -4,6 +4,7 @@ members = [
     "crates/proxyd-core",
     "crates/proxyd-provider-openbao",
     "crates/proxyd-cmd",
+    "crates/proxyd-minion",
 ]
 
 [workspace.package]
@@ -40,6 +41,6 @@ subtle = "2"
 thiserror = "2"
 tempfile = "3"
 time = { version = "0.3", features = ["formatting"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util", "io-std", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util", "io-std", "fs", "process"] }
 tower-http = { version = "0.6", features = ["timeout"] }
 zeroize = { version = "1", features = ["derive"] }

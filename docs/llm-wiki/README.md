@@ -25,6 +25,8 @@ The plugin lives in `agent-proxyd/openbao-plugin-auth-approval`.
 - Core code and tests: `crates/proxyd-core/`.
 - Master code and tests: `crates/proxyd-cmd/`.
 - Optional OpenBao provider: `crates/proxyd-provider-openbao/`.
+- One-shot worker code and tests: `crates/proxyd-minion/`.
+- Task and result types: `crates/proxyd-core/src/task.rs`.
 - Deployment examples: `deploy/`.
 - Threat model and limits: `SECURITY.md`.
 - License and contribution terms: `LICENSE`, `CONTRIBUTING.md`, `CLA.md`.

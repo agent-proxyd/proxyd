@@ -9,6 +9,7 @@ pub mod handle;
 pub mod minion;
 pub mod provider;
 pub mod secret;
+pub mod task;
 pub mod validation;
 
 pub use config::{AgentConfig, Config, MinionConfig, MinionType};
@@ -19,6 +20,7 @@ pub use provider::{
     ApprovalProvider, ApprovalRequest, ApprovalStart, PollResponse, ProviderError, SecretReader,
 };
 pub use secret::SecretString;
+pub use task::{MinionResult, MinionTask, TaskStatus, MAX_TASK_BYTES, TASK_VERSION};
 pub use validation::{
     is_valid_scope, path_denied, path_under_prefix, validate_allowed_read_path, validate_claims,
     validate_scope, validate_secret_path, DENIED_PATH_ROOTS,

@@ -7,9 +7,10 @@ See [diagrams.md](diagrams.md) for Mermaid JS views.
 
 The Rust workspace holds these crates:
 
-- `crates/proxyd-core`: synchronous types, handle state, provider traits, validation, and minion Job manifest.
+- `crates/proxyd-core`: synchronous types, handle state, provider traits, validation, task/result protocol, and minion Job manifest.
 - `crates/proxyd-cmd`: master binary, config loading, MCP adapter, HTTP/stdio serving, audit.
 - `crates/proxyd-provider-openbao`: optional HTTP client for the OpenBao approval plugin.
+- `crates/proxyd-minion`: one-shot worker that reads one task file, runs one command, and writes one bounded result JSON.
 
 The master speaks MCP over HTTP and stdio.
 It maps one bearer credential to one enrolled agent.
@@ -23,7 +24,8 @@ The current executor is the OpenBao secret reader.
 It calls OpenBao from the master process.
 
 `proxyd-core` holds a minion Job manifest template and catalog types.
-No code creates Jobs, manages a queue, collects minion results, or cleans up.
+`proxyd-minion` runs one verified task with bounded output and a hard timeout.
+No code creates Jobs, manages a queue, collects minion results, or cleans up yet.
 The minion Job template is an example only.
 
 ## Target provider model
@@ -75,6 +77,8 @@ The agent gets only the handle and the bounded result.
 | `crates/proxyd-core/src/provider.rs` | Approval and secret reader traits. |
 | `crates/proxyd-core/src/validation.rs` | Scope, path, and claim validation. |
 | `crates/proxyd-core/src/minion.rs` | Scope-to-type mapping and Job template. |
+| `crates/proxyd-core/src/task.rs` | Minion task and result types with validation. |
+| `crates/proxyd-minion/src/lib.rs` | Bounded one-shot command execution and process cleanup. |
 | `crates/proxyd-cmd/src/server.rs` | Agents, handles, rate limits, tool operations. |
 | `crates/proxyd-cmd/src/mcp.rs` | MCP JSON-RPC, HTTP router, stdio server. |
 | `crates/proxyd-cmd/src/config.rs` | Config file and secret permission checks. |
@@ -89,7 +93,8 @@ The agent gets only the handle and the bounded result.
 - The current alpha master speaks MCP only.
 - The current alpha master requires the OpenBao approval plugin.
 - The current executor runs in the master process.
-- No code creates Jobs, manages a queue, or collects minion results.
+- No code creates Jobs, manages a queue, or collects minion results yet.
+- The minion runtime is not connected to the master yet.
 - No credential broker or output audit policy exists yet.
 - No live k3s cluster has run the master or minion manifests.
 - No real MCP client has verified interop.

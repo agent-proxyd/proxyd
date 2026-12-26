@@ -940,6 +940,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxyd-minion"
+version = "0.0.1-alpha.0"
+dependencies = [
+ "clap",
+ "proxyd-core",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "proxyd-provider-openbao"
 version = "0.0.1-alpha.0"
 dependencies = [

@@ -5,8 +5,9 @@
 ## Core docs
 
 - [LLM wiki index](docs/llm-wiki/README.md): compact project context for LLM agents.
-- [Architecture](docs/llm-wiki/architecture.md): Rust workspace, current alpha limits, provider model, and code map.
+- [Architecture](docs/llm-wiki/architecture.md): Rust workspace, current alpha limits, provider model, minion runtime, and code map.
 - [Diagrams](docs/llm-wiki/diagrams.md): Mermaid JS MCP adapter and planned minion flows.
+- [Minion task protocol](docs/llm-wiki/minion.md): task and result JSON, bounds, and runtime behavior.
 - [SECURITY.md](SECURITY.md): threat model, Rust safety rules, and reporting policy.
 - [AGENTS.md](AGENTS.md): code, test, language, and GitHub rules.
 - [CONTRIBUTING.md](CONTRIBUTING.md): contribution and CLA rules.
