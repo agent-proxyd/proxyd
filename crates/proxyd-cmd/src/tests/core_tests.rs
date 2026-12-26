@@ -11,7 +11,10 @@ fn test_catalog() -> MinionConfig {
     catalog.insert(
         "kv-read".to_string(),
         MinionType {
-            image: "registry.example.invalid/minion-kv@sha256:aaaa".to_string(),
+            image: format!(
+                "registry.example.invalid/minion-kv@sha256:{}",
+                "a".repeat(64)
+            ),
             deadline_seconds: 60,
             cpu_limit: "100m".to_string(),
             memory_limit: "64Mi".to_string(),
@@ -20,7 +23,10 @@ fn test_catalog() -> MinionConfig {
     catalog.insert(
         "ssh".to_string(),
         MinionType {
-            image: "registry.example.invalid/minion-ssh@sha256:bbbb".to_string(),
+            image: format!(
+                "registry.example.invalid/minion-ssh@sha256:{}",
+                "b".repeat(64)
+            ),
             deadline_seconds: 300,
             cpu_limit: "250m".to_string(),
             memory_limit: "128Mi".to_string(),
@@ -61,13 +67,54 @@ fn scope_maps_to_exactly_one_minion_type() {
 }
 
 #[test]
+fn malformed_image_digest_rejected() {
+    let mut cfg = Config {
+        minions: test_catalog(),
+        ..Config::default()
+    };
+    for bad in [
+        "image@sha256:".to_string(),
+        "image@sha256:abc".to_string(),
+        "image:latest@sha256:abc".to_string(),
+        format!("image@sha256:{}", "a".repeat(63)),
+        format!("image@sha256:{}", "g".repeat(64)),
+        format!("image@sha256:{}", "A".repeat(64)),
+        format!("image@sha256:{}@sha256:{}", "a".repeat(64), "b".repeat(64)),
+    ] {
+        cfg.minions.catalog.insert(
+            "kv-read".to_string(),
+            MinionType {
+                image: bad.clone(),
+                ..MinionType::default()
+            },
+        );
+        assert!(cfg.minion_for_scope("read").is_err(), "accepted {bad}");
+    }
+    let good = format!(
+        "registry.example.invalid/minion-kv:latest@sha256:{}",
+        "a".repeat(64)
+    );
+    cfg.minions.catalog.insert(
+        "kv-read".to_string(),
+        MinionType {
+            image: good,
+            ..MinionType::default()
+        },
+    );
+    assert!(cfg.minion_for_scope("read").is_ok());
+}
+
+#[test]
 fn typed_minion_job_spec_has_bounds_and_no_token() {
     let spec = minion_job_spec(&MinionRequest {
         agent: "bot-1".to_string(),
         handle: "abc123".to_string(),
         scope: "ssh-prod".to_string(),
         kind: "ssh".to_string(),
-        image: "registry.example.invalid/minion-ssh@sha256:bbbb".to_string(),
+        image: format!(
+            "registry.example.invalid/minion-ssh@sha256:{}",
+            "b".repeat(64)
+        ),
         secret_name: "minion-abc123".to_string(),
         namespace: "agents".to_string(),
         deadline_seconds: 300,

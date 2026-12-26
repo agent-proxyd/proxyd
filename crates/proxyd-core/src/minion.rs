@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 
 use crate::config::{Config, MinionType};
 use crate::error::CoreError;
+use crate::validation::is_valid_pinned_image;
 
 /// Known minion types.
 pub const KNOWN_MINION_TYPES: [&str; 5] = ["ssh", "kubectl", "git", "kv-read", "priv-command"];
@@ -24,9 +25,9 @@ impl Config {
                 "minion type {kind:?} is not in the catalog"
             )));
         };
-        if !minion_type.image.contains("@sha256:") {
+        if !is_valid_pinned_image(&minion_type.image) {
             return Err(CoreError::Validation(
-                "minion image must pin a sha256 digest".to_string(),
+                "minion image must pin a full sha256 digest".to_string(),
             ));
         }
         Ok((kind.clone(), minion_type.clone()))
