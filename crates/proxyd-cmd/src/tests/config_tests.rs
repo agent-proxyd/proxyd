@@ -156,6 +156,13 @@ fn proxy_refuses_partial_tls() {
 }
 
 #[test]
+fn new_server_rejects_invalid_agent_label_name() {
+    let mut cfg = proxy_cfg("127.0.0.1:8471");
+    cfg.agents[0].name = "bad/name".to_string();
+    assert!(Server::new(cfg, audit_sink()).is_err());
+}
+
+#[test]
 fn duplicate_credentials_rejected() {
     let cfg = Config {
         bao_addr: "https://bao.mesh.example:8200".to_string(),

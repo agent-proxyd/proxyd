@@ -2,7 +2,7 @@ use std::fs;
 use std::net::IpAddr;
 use std::path::Path;
 
-use proxyd_core::{is_valid_scope, validate_allowed_read_path, Config};
+use proxyd_core::{is_valid_scope, validate_allowed_read_path, validate_label_value, Config};
 
 use crate::error::{AppError, AppResult};
 
@@ -143,6 +143,12 @@ pub fn validate_agents(cfg: &Config) -> AppResult<()> {
                 "each agent needs name and enrollment_token_file".to_string(),
             ));
         }
+        validate_label_value(&agent.name).map_err(|_| {
+            AppError::Message(format!(
+                "agent name {:?} is not a valid Kubernetes label value",
+                agent.name
+            ))
+        })?;
         for (scope, paths) in &agent.allowed_paths {
             if !is_valid_scope(scope) || !agent.allowed_scopes.iter().any(|item| item == scope) {
                 return Err(AppError::Message(format!(

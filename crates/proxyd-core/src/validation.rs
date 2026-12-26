@@ -47,6 +47,33 @@ pub fn validate_secret_path(path: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Check whether a value is a valid Kubernetes label value.
+pub fn is_valid_label_value(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || bytes.len() > 63 {
+        return false;
+    }
+    let first = bytes[0];
+    let last = bytes[bytes.len() - 1];
+    if !first.is_ascii_alphanumeric() || !last.is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+/// Validate one Kubernetes label value.
+pub fn validate_label_value(value: &str) -> Result<(), CoreError> {
+    if is_valid_label_value(value) {
+        Ok(())
+    } else {
+        Err(CoreError::Validation(format!(
+            "value {value:?} is not a valid Kubernetes label value"
+        )))
+    }
+}
+
 /// Check whether path equals prefix or is below prefix at a slash boundary.
 pub fn path_under_prefix(path: &str, prefix: &str) -> bool {
     let prefix = prefix.trim_matches('/');
