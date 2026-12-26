@@ -21,8 +21,16 @@ fn openbao_config_parses_and_validates_settings() {
     assert_eq!(cfg.effective_mount(), "custom");
     assert!(cfg.validate().is_ok());
 
+    let cfg = OpenBaoConfig::from_value(&json!({
+        "bao_addr": "http://proxyd-auditor:8080",
+        "allow_http": true
+    }))
+    .unwrap();
+    assert!(cfg.validate().is_ok());
+
     for bad in [
         json!({"bao_addr": "http://10.0.0.1:8200"}),
+        json!({"bao_addr": "http://proxyd-auditor:8080"}),
         json!({"bao_addr": "ftp://bao.example"}),
         json!({"bao_addr": "not a url"}),
         json!({"bao_addr": "https://user@bao.example"}),

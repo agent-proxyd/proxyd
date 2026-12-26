@@ -74,7 +74,8 @@ Hash one credential with `sha256sum` before use.
       "openbao": {
         "bao_addr": "https://bao.mesh.example:8200",
         "mount": "auth/approval",
-        "ca_cert_file": "/run/secrets/proxyd-cmd/ca.pem"
+        "ca_cert_file": "/run/secrets/proxyd-cmd/ca.pem",
+        "allow_http": false
       }
     }
   },
@@ -117,6 +118,7 @@ The `providers` section selects one approval provider and one credential provide
 The OpenBao adapter is the built-in provider in the default build.
 The master refuses startup when either provider selection is missing or unknown.
 Each provider adapter validates its own settings.
+The OpenBao adapter requires HTTPS, or loopback HTTP, unless `allow_http` is true.
 Build without the `openbao` feature to remove the OpenBao dependency.
 Tests inject in-process fake providers.
 
