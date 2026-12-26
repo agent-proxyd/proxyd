@@ -90,13 +90,16 @@ The agent gets only the handle and the bounded result.
 | `crates/proxyd-auditor/src/lib.rs` | Logging OpenBao test provider routes and request log. |
 | `crates/proxyd-auditor/src/main.rs` | Test provider listener entrypoint. |
 | `crates/proxyd-auditor/src/logging.rs` | JSON service log lines. |
+| `crates/proxyd-auditor/src/metrics.rs` | Prometheus metrics and private router. |
+| `crates/proxyd-core/src/metrics.rs` | Small Prometheus text format registry. |
 | `crates/proxyd-cmd/src/server.rs` | Agents, handles, rate limits, tool operations. |
 | `crates/proxyd-cmd/src/providers.rs` | Provider selection and construction. |
 | `crates/proxyd-cmd/src/mcp.rs` | MCP JSON-RPC, HTTP router, stdio server. |
 | `crates/proxyd-cmd/src/config.rs` | Config file and secret permission checks. |
-| `crates/proxyd-cmd/src/serve.rs` | HTTP, TLS, and mTLS serving. |
+| `crates/proxyd-cmd/src/serve.rs` | HTTP, TLS, and metrics serving. |
 | `crates/proxyd-cmd/src/audit.rs` | Structured audit lines. |
 | `crates/proxyd-cmd/src/logging.rs` | JSON service log lines. |
+| `crates/proxyd-cmd/src/metrics.rs` | Prometheus metrics and private router. |
 | `crates/proxyd-provider-openbao/src/lib.rs` | OpenBao settings, login, poll, and credential resolve client. |
 | `deploy/k3s/proxyd-cmd.yaml` | Example Deployment, Service, NetworkPolicy. |
 | `deploy/k3s/minion/` | Example RBAC, NetworkPolicy, Job template. |

@@ -8,6 +8,7 @@ pub mod config;
 pub mod error;
 pub mod logging;
 pub mod mcp;
+mod metrics;
 pub mod providers;
 pub mod serve;
 pub mod server;
@@ -48,5 +49,6 @@ pub async fn run(config_path: &Path, stdio_agent: Option<&str>) -> AppResult<()>
         &[("mode", "http")],
     );
     let app = router(Arc::clone(&server));
-    serve::serve(&cfg, app).await
+    let metrics_app = metrics::router(Arc::clone(&server));
+    serve::serve(&cfg, app, metrics_app).await
 }

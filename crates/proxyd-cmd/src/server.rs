@@ -16,6 +16,7 @@ use subtle::ConstantTimeEq;
 use crate::audit::{AuditLogger, AuditSink};
 use crate::config::{check_listener_tls, validate_agents};
 use crate::error::{AppError, AppResult};
+use crate::metrics::Metrics;
 use crate::providers::{self, Providers};
 
 /// Time after approval expiry when a handle remains open for collection.
@@ -139,6 +140,7 @@ pub struct Server {
     pub(crate) approval: Arc<dyn ApprovalProvider>,
     pub(crate) credentials: Arc<dyn CredentialProvider>,
     audit: AuditLogger,
+    metrics: Metrics,
 }
 
 impl std::fmt::Debug for Server {
@@ -262,6 +264,7 @@ impl Server {
             approval,
             credentials,
             audit: AuditLogger::new(audit),
+            metrics: Metrics::new(),
         })
     }
 
@@ -295,7 +298,28 @@ impl Server {
         status: &str,
     ) {
         let name = agent.map(|item| item.cfg.name.as_str()).unwrap_or("");
+        self.metrics.audit_event(event, status);
         self.audit.log(event, name, scope, handle, status);
+    }
+
+    /// Record one MCP request.
+    pub(crate) fn record_mcp_request(&self, method: &str, outcome: &str) {
+        self.metrics.mcp_request(method, outcome);
+    }
+
+    /// Record one MCP tool call.
+    pub(crate) fn record_tool_call(&self, tool: &str, outcome: &str) {
+        self.metrics.tool_call(tool, outcome);
+    }
+
+    /// Record one refused MCP authentication attempt.
+    pub(crate) fn record_auth_refused(&self) {
+        self.metrics.auth_refused();
+    }
+
+    /// Render Prometheus metrics text.
+    pub fn metrics_text(&self) -> String {
+        self.metrics.render()
     }
 
     /// Expire handles at one explicit monotonic time.
@@ -314,6 +338,7 @@ impl Server {
                 agent.release();
             }
         }
+        self.metrics.handles_expired(expired_agents.len());
         expired_agents.len()
     }
 

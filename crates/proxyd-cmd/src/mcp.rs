@@ -43,6 +43,7 @@ async fn mcp_post(State(server): State<Arc<Server>>, headers: HeaderMap, body: B
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or("");
     let Some(agent) = server.authenticate(credential) else {
+        server.record_auth_refused();
         server.audit_log("auth_refused", None, "", "", "unauthorized");
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -106,21 +107,46 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Vec<u8> {
     serde_json::to_vec(&value).unwrap_or_default()
 }
 
+fn bounded_method(method: &str) -> &'static str {
+    match method {
+        "initialize" => "initialize",
+        "ping" => "ping",
+        "tools/list" => "tools/list",
+        "tools/call" => "tools/call",
+        _ => "other",
+    }
+}
+
+fn bounded_tool(name: &str) -> &'static str {
+    match name {
+        "request_approval" => "request_approval",
+        "poll_approval" => "poll_approval",
+        "read_secret" => "read_secret",
+        _ => "unknown",
+    }
+}
+
 impl Server {
     /// Handle one MCP JSON-RPC message. Returns None for notifications.
     pub(crate) async fn handle_rpc(&self, agent: &AgentRuntime, raw: &[u8]) -> Option<Vec<u8>> {
         let value: Value = match serde_json::from_slice(raw) {
             Ok(value) => value,
-            Err(_) => return Some(rpc_error(Value::Null, -32700, "parse error")),
+            Err(_) => {
+                self.record_mcp_request("invalid", "parse_error");
+                return Some(rpc_error(Value::Null, -32700, "parse error"));
+            }
         };
         let Some(object) = value.as_object() else {
+            self.record_mcp_request("invalid", "parse_error");
             return Some(rpc_error(Value::Null, -32700, "parse error"));
         };
+        let method = object.get("method").and_then(Value::as_str).unwrap_or("");
+        let method_label = bounded_method(method);
         if !object.contains_key("id") {
+            self.record_mcp_request(method_label, "notification");
             return None;
         }
         let id = object.get("id").cloned().unwrap_or(Value::Null);
-        let method = object.get("method").and_then(Value::as_str).unwrap_or("");
         let params = object.get("params").cloned().unwrap_or(Value::Null);
 
         match method {
@@ -133,6 +159,7 @@ impl Server {
                     "2024-11-05" | "2025-03-26" | "2025-06-18" => requested,
                     _ => "2025-03-26",
                 };
+                self.record_mcp_request("initialize", "ok");
                 Some(rpc_result(
                     id,
                     json!({
@@ -142,45 +169,73 @@ impl Server {
                     }),
                 ))
             }
-            "ping" => Some(rpc_result(id, json!({}))),
-            "tools/list" => Some(rpc_result(id, json!({"tools": tool_defs()}))),
+            "ping" => {
+                self.record_mcp_request("ping", "ok");
+                Some(rpc_result(id, json!({})))
+            }
+            "tools/list" => {
+                self.record_mcp_request("tools/list", "ok");
+                Some(rpc_result(id, json!({"tools": tool_defs()})))
+            }
             "tools/call" => {
                 let empty = Map::new();
                 let call = match &params {
                     Value::Object(object) => object,
                     Value::Null => &empty,
-                    _ => return Some(rpc_error(id, -32602, "invalid params")),
+                    _ => {
+                        self.record_mcp_request("tools/call", "invalid_params");
+                        return Some(rpc_error(id, -32602, "invalid params"));
+                    }
                 };
                 let name = call.get("name").and_then(Value::as_str).unwrap_or("");
                 let empty_args = Map::new();
                 let args = match call.get("arguments") {
                     None | Some(Value::Null) => &empty_args,
                     Some(Value::Object(object)) => object,
-                    Some(_) => return Some(rpc_error(id, -32602, "invalid params")),
+                    Some(_) => {
+                        self.record_mcp_request("tools/call", "invalid_params");
+                        return Some(rpc_error(id, -32602, "invalid params"));
+                    }
                 };
+                let tool_label = bounded_tool(name);
                 let outcome = match name {
                     "request_approval" => self.tool_request_approval(agent, args).await,
                     "poll_approval" => self.tool_poll_approval(agent, args).await,
                     "read_secret" => self.tool_read_secret(agent, args).await,
-                    _ => return Some(rpc_error(id, -32602, "unknown tool")),
-                };
-                let result = match outcome {
-                    Err(message) => json!({
-                        "isError": true,
-                        "content": [{"type": "text", "text": message}],
-                    }),
-                    Ok(out) => {
-                        let text = serde_json::to_string(&out).unwrap_or_default();
-                        json!({
-                            "isError": false,
-                            "structuredContent": out,
-                            "content": [{"type": "text", "text": text}],
-                        })
+                    _ => {
+                        self.record_tool_call(tool_label, "error");
+                        self.record_mcp_request("tools/call", "unknown_tool");
+                        return Some(rpc_error(id, -32602, "unknown tool"));
                     }
                 };
+                let (result, outcome_label) = match outcome {
+                    Err(message) => (
+                        json!({
+                            "isError": true,
+                            "content": [{"type": "text", "text": message}],
+                        }),
+                        "error",
+                    ),
+                    Ok(out) => {
+                        let text = serde_json::to_string(&out).unwrap_or_default();
+                        (
+                            json!({
+                                "isError": false,
+                                "structuredContent": out,
+                                "content": [{"type": "text", "text": text}],
+                            }),
+                            "ok",
+                        )
+                    }
+                };
+                self.record_tool_call(tool_label, outcome_label);
+                self.record_mcp_request("tools/call", outcome_label);
                 Some(rpc_result(id, result))
             }
-            _ => Some(rpc_error(id, -32601, "method not found")),
+            _ => {
+                self.record_mcp_request(method_label, "method_not_found");
+                Some(rpc_error(id, -32601, "method not found"))
+            }
         }
     }
 

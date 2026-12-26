@@ -50,6 +50,14 @@ Startup and fatal messages are JSON lines with a `message` field.
 Audit lines never write a token, credential, reason, or claim value.
 Claim keys only.
 
+## Metrics
+
+Each service has a separate metrics listener on port 9091.
+The default bind is loopback.
+Metrics contain fixed counters and the build version only.
+Metrics never hold a token, credential, reason, path, claim value, or handle.
+Keep the metrics listener off public interfaces.
+
 ## Config and files
 
 The config file holds no secret value.

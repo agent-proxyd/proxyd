@@ -24,28 +24,52 @@ pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 #[allow(dead_code)]
 pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Serve one HTTP or HTTPS listener.
-pub(crate) async fn serve(cfg: &Config, app: Router) -> AppResult<()> {
+/// Serve one HTTP or HTTPS listener and one private metrics listener.
+pub(crate) async fn serve(cfg: &Config, app: Router, metrics_app: Router) -> AppResult<()> {
     let listener = StdTcpListener::bind(cfg.effective_listen())?;
+    let metrics_listener = StdTcpListener::bind(cfg.effective_metrics_listen())?;
     let bound = listener
         .local_addr()
         .map(|addr| addr.to_string())
         .unwrap_or_else(|_| cfg.effective_listen().to_string());
+    let metrics_bound = metrics_listener
+        .local_addr()
+        .map(|addr| addr.to_string())
+        .unwrap_or_else(|_| cfg.effective_metrics_listen().to_string());
     log_event(
         "info",
         "listening",
         "proxyd-cmd is listening",
-        &[("listen", &bound)],
+        &[("listen", &bound), ("metrics_listen", &metrics_bound)],
     );
+    metrics_listener.set_nonblocking(true)?;
+    let metrics_listener = tokio::net::TcpListener::from_std(metrics_listener)?;
+    let metrics_fut = async move {
+        axum::serve(metrics_listener, metrics_app)
+            .await
+            .map_err(AppError::from)
+    };
     if !cfg.tls_cert_file.is_empty() {
         let tls = tls_config(cfg)?;
         let server = axum_server::from_tcp_rustls(listener, tls)?
             .first_request_timeout(Some(READ_HEADER_TIMEOUT));
-        server.serve(app.into_make_service()).await?;
+        let mcp_fut = async move {
+            server
+                .serve(app.into_make_service())
+                .await
+                .map_err(AppError::from)
+        };
+        tokio::try_join!(mcp_fut, metrics_fut)?;
     } else {
         let server =
             axum_server::from_tcp(listener)?.first_request_timeout(Some(READ_HEADER_TIMEOUT));
-        server.serve(app.into_make_service()).await?;
+        let mcp_fut = async move {
+            server
+                .serve(app.into_make_service())
+                .await
+                .map_err(AppError::from)
+        };
+        tokio::try_join!(mcp_fut, metrics_fut)?;
     }
     Ok(())
 }

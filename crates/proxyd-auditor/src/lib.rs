@@ -16,6 +16,7 @@ use proxyd_core::{validate_label_value, validate_scope, validate_secret_path, Ha
 use serde_json::{json, Map, Value};
 
 pub mod logging;
+mod metrics;
 
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_LOG_ENTRIES: usize = 256;
@@ -26,6 +27,7 @@ const EXPIRES_SECONDS: u64 = 45;
 pub struct ProxydAuditor {
     state: Arc<Mutex<AuditorState>>,
     mirror_stdout: bool,
+    metrics: Arc<metrics::AuditorMetrics>,
 }
 
 impl Default for ProxydAuditor {
@@ -70,6 +72,7 @@ impl ProxydAuditor {
         Self {
             state: Arc::new(Mutex::new(AuditorState::default())),
             mirror_stdout: false,
+            metrics: Arc::new(metrics::AuditorMetrics::new()),
         }
     }
 
@@ -89,6 +92,11 @@ impl ProxydAuditor {
             .route("/v1/secret/{*path}", get(handle_secret))
             .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
             .with_state(self.clone())
+    }
+
+    /// Build the private metrics router.
+    pub fn metrics_router(&self) -> Router {
+        metrics::router(self.clone())
     }
 
     /// Return a copy of the bounded request log.
@@ -123,7 +131,10 @@ async fn handle_requests(State(auditor): State<ProxydAuditor>) -> Json<Value> {
 async fn handle_login(State(auditor): State<ProxydAuditor>, body: Bytes) -> Response {
     let value: Value = match serde_json::from_slice(&body) {
         Ok(value) => value,
-        Err(_) => return bad_request("invalid login JSON"),
+        Err(_) => {
+            auditor.metrics.request("login", "bad_json");
+            return bad_request("invalid login JSON");
+        }
     };
     let agent_id = value.get("agent_id").and_then(Value::as_str).unwrap_or("");
     let scope = value.get("scope").and_then(Value::as_str).unwrap_or("");
@@ -174,8 +185,10 @@ async fn handle_login(State(auditor): State<ProxydAuditor>, body: Bytes) -> Resp
     drop(state);
 
     if !agent_valid || !scope_valid || !path_valid {
+        auditor.metrics.request("login", "invalid_request");
         return bad_request("invalid login request");
     }
+    auditor.metrics.request("login", "ok");
     Json(json!({
         "data": {
             "request_id": request_id,
@@ -190,7 +203,10 @@ async fn handle_login(State(auditor): State<ProxydAuditor>, body: Bytes) -> Resp
 async fn handle_poll(State(auditor): State<ProxydAuditor>, body: Bytes) -> Response {
     let value: Value = match serde_json::from_slice(&body) {
         Ok(value) => value,
-        Err(_) => return bad_request("invalid poll JSON"),
+        Err(_) => {
+            auditor.metrics.request("poll", "bad_json");
+            return bad_request("invalid poll JSON");
+        }
     };
     let request_id = value
         .get("request_id")
@@ -234,12 +250,18 @@ async fn handle_poll(State(auditor): State<ProxydAuditor>, body: Bytes) -> Respo
     drop(state);
 
     match grant {
-        Some(grant) => Json(json!({
-            "data": {"status": HandleStatus::Approved.as_str()},
-            "auth": {"client_token": grant}
-        }))
-        .into_response(),
-        None => forbidden("poll token refused"),
+        Some(grant) => {
+            auditor.metrics.request("poll", "ok");
+            Json(json!({
+                "data": {"status": HandleStatus::Approved.as_str()},
+                "auth": {"client_token": grant}
+            }))
+            .into_response()
+        }
+        None => {
+            auditor.metrics.request("poll", "forbidden");
+            forbidden("poll token refused")
+        }
     }
 }
 
@@ -267,11 +289,14 @@ async fn handle_secret(
         auditor.record(&mut state, entry);
     }
     if !token_ok {
+        auditor.metrics.request("secret", "forbidden");
         return forbidden("permission denied");
     }
     if !path_valid {
+        auditor.metrics.request("secret", "bad_request");
         return bad_request("invalid secret path");
     }
+    auditor.metrics.request("secret", "ok");
     Json(json!({
         "data": {
             "data": {

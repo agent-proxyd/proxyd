@@ -6,15 +6,19 @@
 pub mod config;
 pub mod error;
 pub mod handle;
+pub mod metrics;
 pub mod minion;
 pub mod provider;
 pub mod secret;
 pub mod task;
 pub mod validation;
 
-pub use config::{AgentConfig, Config, MinionConfig, MinionType, ProvidersConfig};
+pub use config::{
+    AgentConfig, Config, MinionConfig, MinionType, ProvidersConfig, DEFAULT_METRICS_LISTEN,
+};
 pub use error::CoreError;
 pub use handle::{HandleEntry, HandleStatus, PollStart};
+pub use metrics::{MetricKind, MetricVec, MetricsRegistry};
 pub use minion::{minion_job_spec, MinionRequest, KNOWN_MINION_TYPES};
 pub use provider::{
     ApprovalProvider, ApprovalRequest, ApprovalStart, CredentialProvider, CredentialRequest,
