@@ -141,7 +141,8 @@ This repository ships no secret value.
 ## Unverified
 
 No live k3s cluster has run this master yet.
-No real MCP client has tested interop yet.
+No real MCP client library has tested interop yet.
+Integration tests start the binary over stdio and HTTP.
 Tests use a fake OpenBao server.
 Treat the first live run as an alpha test.
 
