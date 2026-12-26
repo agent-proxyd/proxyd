@@ -13,7 +13,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use proxyd_core::{validate_label_value, validate_scope, validate_secret_path, HandleStatus};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+
+pub mod logging;
 
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_LOG_ENTRIES: usize = 256;
@@ -52,6 +54,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+fn add_log_fields(object: &mut Map<String, Value>) {
+    object.insert("time".to_string(), Value::String(logging::now_rfc3339()));
+    object.insert("level".to_string(), Value::String("info".to_string()));
+    object.insert(
+        "service".to_string(),
+        Value::String(logging::SERVICE.to_string()),
+    );
+    object.insert("event".to_string(), Value::String("request".to_string()));
+}
+
 impl ProxydAuditor {
     /// Build one auditor with an empty request log.
     pub fn new() -> Self {
@@ -84,7 +96,10 @@ impl ProxydAuditor {
         lock(&self.state).log.iter().cloned().collect()
     }
 
-    fn record(&self, state: &mut AuditorState, entry: Value) {
+    fn record(&self, state: &mut AuditorState, mut entry: Value) {
+        if let Value::Object(object) = &mut entry {
+            add_log_fields(object);
+        }
         if self.mirror_stdout {
             if let Ok(line) = serde_json::to_string(&entry) {
                 println!("{line}");
@@ -275,3 +290,6 @@ fn bad_request(message: &str) -> Response {
 fn forbidden(message: &str) -> Response {
     (StatusCode::FORBIDDEN, Json(json!({"errors": [message]}))).into_response()
 }
+
+#[cfg(test)]
+mod tests;

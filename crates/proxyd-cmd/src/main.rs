@@ -27,7 +27,7 @@ async fn main() -> ExitCode {
     match proxyd_cmd::run(&args.config, args.stdio_agent.as_deref()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("{err}");
+            proxyd_cmd::logging::log_event("error", "startup_failed", &err.to_string(), &[]);
             ExitCode::FAILURE
         }
     }

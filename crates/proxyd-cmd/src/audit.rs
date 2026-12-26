@@ -2,8 +2,8 @@ use std::io::Write;
 use std::sync::Arc;
 
 use serde_json::json;
-use time::format_description::well_known::Rfc3339;
-use time::OffsetDateTime;
+
+use crate::logging::{now_rfc3339, SERVICE};
 
 /// Sink for one structured audit line.
 pub trait AuditSink: Send + Sync {
@@ -42,12 +42,10 @@ impl AuditLogger {
 
     /// Write one audit event.
     pub fn log(&self, event: &str, agent: &str, scope: &str, handle: &str, status: &str) {
-        let now = OffsetDateTime::now_utc();
-        let time = now
-            .format(&Rfc3339)
-            .unwrap_or_else(|_| now.unix_timestamp().to_string());
         let value = json!({
-            "time": time,
+            "time": now_rfc3339(),
+            "level": audit_level(status),
+            "service": SERVICE,
             "event": event,
             "agent": agent,
             "scope": scope,
@@ -57,5 +55,12 @@ impl AuditLogger {
         if let Ok(line) = serde_json::to_string(&value) {
             self.sink.write_line(&line);
         }
+    }
+}
+
+fn audit_level(status: &str) -> &'static str {
+    match status {
+        "ok" | "pending" | "approved" | "denied" | "expired" => "info",
+        _ => "warn",
     }
 }

@@ -11,6 +11,7 @@ use rustls::server::WebPkiClientVerifier;
 use rustls::RootCertStore;
 
 use crate::error::{AppError, AppResult};
+use crate::logging::log_event;
 
 /// Timeout for the first request on a new connection.
 pub(crate) const READ_HEADER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -26,6 +27,16 @@ pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Serve one HTTP or HTTPS listener.
 pub(crate) async fn serve(cfg: &Config, app: Router) -> AppResult<()> {
     let listener = StdTcpListener::bind(cfg.effective_listen())?;
+    let bound = listener
+        .local_addr()
+        .map(|addr| addr.to_string())
+        .unwrap_or_else(|_| cfg.effective_listen().to_string());
+    log_event(
+        "info",
+        "listening",
+        "proxyd-cmd is listening",
+        &[("listen", &bound)],
+    );
     if !cfg.tls_cert_file.is_empty() {
         let tls = tls_config(cfg)?;
         let server = axum_server::from_tcp_rustls(listener, tls)?
