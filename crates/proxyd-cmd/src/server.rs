@@ -301,12 +301,20 @@ impl Server {
 
     /// Start the periodic expiry sweep task.
     pub(crate) fn start_expiry_task(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        self.start_expiry_task_with_interval(EXPIRY_SWEEP_INTERVAL)
+    }
+
+    /// Start the periodic expiry sweep task with an explicit interval.
+    pub(crate) fn start_expiry_task_with_interval(
+        self: &Arc<Self>,
+        interval: Duration,
+    ) -> tokio::task::JoinHandle<()> {
         let server = Arc::clone(self);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(EXPIRY_SWEEP_INTERVAL);
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
-                let _ = interval.tick().await;
+                let _ = ticker.tick().await;
                 let _ = server.expire_handles();
             }
         })

@@ -119,6 +119,37 @@ async fn read_secret_refuses_expired_approved_handle() {
 }
 
 #[tokio::test]
+async fn background_sweep_expires_handle_without_tool_call() {
+    let ctx = test_context_with(|cfg| {
+        cfg.agents[0].max_concurrent = 1;
+        cfg.agents[0].rate_per_minute = 60;
+    })
+    .await;
+    let result = tool_call(
+        &ctx.server,
+        "cred-a",
+        "request_approval",
+        json!({"scope": "read", "reason": "x", "path": "secret/data/app"}),
+    )
+    .await;
+    let handle = structured(&result)["handle"].as_str().unwrap().to_string();
+    let task = ctx
+        .server
+        .start_expiry_task_with_interval(Duration::from_millis(10));
+    ctx.clock
+        .advance(Duration::from_secs(45) + HANDLE_COLLECT_GRACE + Duration::from_secs(1));
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    task.abort();
+
+    let handles = lock(&ctx.server.handles);
+    let entry = handles.get(&handle).unwrap();
+    assert_eq!(entry.status, HandleStatus::Expired);
+    assert!(entry.token.is_none());
+    let agent = ctx.server.agents.get("bot-a").unwrap();
+    assert_eq!(agent.pending_count(), 0);
+}
+
+#[tokio::test]
 async fn poll_allows_one_in_flight_per_handle() {
     let (server, _audit, bao, _clock, _dir) = delayed_context().await;
     let result = tool_call(
