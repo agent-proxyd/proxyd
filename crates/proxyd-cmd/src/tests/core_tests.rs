@@ -61,6 +61,23 @@ fn scope_maps_to_exactly_one_minion_type() {
 }
 
 #[test]
+fn invalid_scope_label_rejected() {
+    let mut cfg = Config {
+        minions: test_catalog(),
+        ..Config::default()
+    };
+    cfg.minions
+        .scope_types
+        .insert(".bad".to_string(), "kv-read".to_string());
+    assert!(cfg.minion_for_scope(".bad").is_err());
+    let long = "a".repeat(64);
+    cfg.minions
+        .scope_types
+        .insert(long.clone(), "kv-read".to_string());
+    assert!(cfg.minion_for_scope(&long).is_err());
+}
+
+#[test]
 fn typed_minion_job_spec_has_bounds_and_no_token() {
     let spec = minion_job_spec(&MinionRequest {
         agent: "bot-1".to_string(),
@@ -73,7 +90,8 @@ fn typed_minion_job_spec_has_bounds_and_no_token() {
         deadline_seconds: 300,
         cpu_limit: "250m".to_string(),
         memory_limit: "128Mi".to_string(),
-    });
+    })
+    .unwrap();
     let text = spec.to_string();
     for want in [
         "\"kind\":\"Job\"",
@@ -95,6 +113,32 @@ fn typed_minion_job_spec_has_bounds_and_no_token() {
         assert!(text.contains(want), "missing {want} in {text}");
     }
     assert!(!text.contains("client_token"));
+}
+
+#[test]
+fn invalid_minion_job_labels_rejected() {
+    let request = |agent: &str, handle: &str, scope: &str, kind: &str| MinionRequest {
+        agent: agent.to_string(),
+        handle: handle.to_string(),
+        scope: scope.to_string(),
+        kind: kind.to_string(),
+        image: "registry.example.invalid/minion-ssh@sha256:bbbb".to_string(),
+        secret_name: "minion-abc123".to_string(),
+        namespace: "agents".to_string(),
+        deadline_seconds: 300,
+        cpu_limit: "250m".to_string(),
+        memory_limit: "128Mi".to_string(),
+    };
+    for (agent, handle, scope, kind) in [
+        ("bad/name", "abc123", "read", "kv-read"),
+        ("bot-1", "", "read", "kv-read"),
+        ("bot-1", "abc123", ".bad", "kv-read"),
+        ("bot-1", "abc123", "read", "bad type"),
+        (&"a".repeat(64), "abc123", "read", "kv-read"),
+    ] {
+        assert!(minion_job_spec(&request(agent, handle, scope, kind)).is_err());
+    }
+    assert!(minion_job_spec(&request("bot-1", "abc123", "ssh-prod", "ssh")).is_ok());
 }
 
 #[test]

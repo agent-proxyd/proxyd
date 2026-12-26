@@ -20,6 +20,7 @@ pub use provider::{
 };
 pub use secret::SecretString;
 pub use validation::{
-    is_valid_scope, path_denied, path_under_prefix, validate_allowed_read_path, validate_claims,
-    validate_scope, validate_secret_path, DENIED_PATH_ROOTS,
+    is_valid_label_value, is_valid_scope, path_denied, path_under_prefix,
+    validate_allowed_read_path, validate_claims, validate_label_value, validate_scope,
+    validate_secret_path, DENIED_PATH_ROOTS,
 };

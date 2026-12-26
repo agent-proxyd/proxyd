@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 
 use crate::config::{Config, MinionType};
 use crate::error::CoreError;
+use crate::validation::validate_label_value;
 
 /// Known minion types.
 pub const KNOWN_MINION_TYPES: [&str; 5] = ["ssh", "kubectl", "git", "kv-read", "priv-command"];
@@ -9,6 +10,7 @@ pub const KNOWN_MINION_TYPES: [&str; 5] = ["ssh", "kubectl", "git", "kv-read", "
 impl Config {
     /// Resolve one scope to its one minion type.
     pub fn minion_for_scope(&self, scope: &str) -> Result<(String, MinionType), CoreError> {
+        validate_label_value(scope)?;
         let Some(kind) = self.minions.scope_types.get(scope) else {
             return Err(CoreError::Validation(format!(
                 "scope {scope:?} has no minion type"
@@ -59,7 +61,17 @@ pub struct MinionRequest {
 }
 
 /// Build one minion Job manifest. The token stays in a short-lived secret.
-pub fn minion_job_spec(request: &MinionRequest) -> Value {
+pub fn minion_job_spec(request: &MinionRequest) -> Result<Value, CoreError> {
+    for (field, value) in [
+        ("agent", request.agent.as_str()),
+        ("handle", request.handle.as_str()),
+        ("scope", request.scope.as_str()),
+        ("minion type", request.kind.as_str()),
+    ] {
+        validate_label_value(value).map_err(|err| {
+            CoreError::Validation(format!("minion {field} label is invalid: {err}"))
+        })?;
+    }
     let deadline = if request.deadline_seconds <= 0 || request.deadline_seconds > 600 {
         120
     } else {
@@ -82,7 +94,7 @@ pub fn minion_job_spec(request: &MinionRequest) -> Value {
         "proxyd-scope": request.scope,
         "proxyd-minion-type": request.kind,
     });
-    json!({
+    Ok(json!({
         "apiVersion": "batch/v1",
         "kind": "Job",
         "metadata": {
@@ -133,5 +145,5 @@ pub fn minion_job_spec(request: &MinionRequest) -> Value {
                 },
             },
         },
-    })
+    }))
 }
