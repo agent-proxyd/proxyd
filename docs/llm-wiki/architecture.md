@@ -26,6 +26,7 @@ The master asks the approval provider and polls for a decision.
 The approved grant stays in the master.
 The credential provider resolves the grant into the target credential.
 The OpenBao adapter calls OpenBao from the master process.
+The OpenBao adapter requires HTTPS, or loopback HTTP, unless `allow_http` is true.
 
 `proxyd-core` holds a minion Job manifest template and catalog types.
 `proxyd-minion` runs one verified task with bounded output and a hard timeout.

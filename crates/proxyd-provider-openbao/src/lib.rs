@@ -32,6 +32,10 @@ pub struct OpenBaoConfig {
     /// Optional CA certificate file for OpenBao calls.
     #[serde(default)]
     pub ca_cert_file: String,
+
+    /// Allow plain HTTP on a non-loopback provider URL.
+    #[serde(default)]
+    pub allow_http: bool,
 }
 
 impl OpenBaoConfig {
@@ -53,7 +57,7 @@ impl OpenBaoConfig {
 
     /// Validate the URL and the optional CA certificate file.
     pub fn validate(&self) -> Result<(), ProviderError> {
-        validate_bao_addr(&self.bao_addr)?;
+        validate_bao_addr(&self.bao_addr, self.allow_http)?;
         if !self.ca_cert_file.is_empty() {
             check_trusted_file(Path::new(&self.ca_cert_file))?;
         }
@@ -61,8 +65,8 @@ impl OpenBaoConfig {
     }
 }
 
-/// Validate the OpenBao URL. HTTPS needs a host. HTTP must be loopback IP.
-fn validate_bao_addr(addr: &str) -> Result<(), ProviderError> {
+/// Validate the OpenBao URL. HTTPS needs a host. HTTP needs loopback or allow_http.
+fn validate_bao_addr(addr: &str, allow_http: bool) -> Result<(), ProviderError> {
     let bad = || ProviderError::Setup(format!("bao_addr {addr:?} is not a valid URL"));
     let Some((scheme, rest)) = addr.split_once("://") else {
         return Err(bad());
@@ -89,7 +93,7 @@ fn validate_bao_addr(addr: &str) -> Result<(), ProviderError> {
     if host.is_empty() {
         return Err(bad());
     }
-    if scheme == "http" {
+    if scheme == "http" && !allow_http {
         let Ok(ip) = host.parse::<std::net::IpAddr>() else {
             return Err(ProviderError::Setup(
                 "bao_addr must use https, or http on loopback only".to_string(),
