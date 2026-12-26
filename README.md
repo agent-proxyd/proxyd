@@ -41,6 +41,7 @@ The master runs one one-shot `proxyd-minion` Job for each command.
 | `crates/proxyd-auditor/` | Logging OpenBao test provider for local and cluster tests. |
 | `deploy/k3s/proxyd-cmd.yaml` | Example Deployment, Service, and NetworkPolicy. |
 | `deploy/k3s/minion/` | Example RBAC, NetworkPolicy, and Job template. |
+| `deploy/compose/` | Single-host Docker Compose test stack. |
 | `deploy/README.md` | Deployment, config, image, and minion notes. |
 | `docs/llm-wiki/` | Compact architecture and diagram context. |
 

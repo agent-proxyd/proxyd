@@ -1,0 +1,50 @@
+# Version: 1
+# Filename: compose.yaml
+# Description: Test-only standalone stack for proxyd-cmd and proxyd-auditor.
+name: proxyd-compose
+
+services:
+  proxyd-auditor:
+    image: proxyd-auditor:${PROXYD_TAG:-0.0.1-alpha.0}
+    command:
+      - --listen
+      - 0.0.0.0:8080
+      - --metrics-listen
+      - 0.0.0.0:9091
+    ports:
+      - "127.0.0.1:${PROXYD_AUDITOR_PORT:-8080}:8080"
+      - "127.0.0.1:${PROXYD_AUDITOR_METRICS_PORT:-9092}:9091"
+    healthcheck:
+      test: ["CMD", "/bin/curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 2s
+      retries: 12
+      start_period: 5s
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  proxyd-cmd:
+    image: proxyd-cmd:${PROXYD_TAG:-0.0.1-alpha.0}
+    command: ["--config", "/etc/proxyd-cmd/config.json"]
+    user: "${PROXYD_UID:-1000}:${PROXYD_GID:-1000}"
+    depends_on:
+      proxyd-auditor:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PROXYD_CMD_PORT:-8471}:8471"
+      - "127.0.0.1:${PROXYD_CMD_METRICS_PORT:-9091}:9091"
+    volumes:
+      - "./config/proxyd-cmd-config.json:/etc/proxyd-cmd/config.json:ro"
+      - "./config/bot-compose.token:/run/secrets/proxyd-cmd/bot-compose.token:ro"
+    healthcheck:
+      test: ["CMD", "/bin/curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8471/healthz"]
+      interval: 5s
+      timeout: 2s
+      retries: 12
+      start_period: 5s
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped

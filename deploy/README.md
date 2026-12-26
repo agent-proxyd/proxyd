@@ -1,5 +1,7 @@
 # proxyd-cmd deployment
 
+For a single-host Docker Compose test stack, read [compose/README.md](compose/README.md).
+
 `proxyd-cmd` is the approval-gated command proxy daemon.
 The current alpha adapter speaks MCP.
 MCP is the Model Context Protocol.

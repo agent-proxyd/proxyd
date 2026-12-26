@@ -1,0 +1,30 @@
+{
+  "listen": "0.0.0.0:8471",
+  "metrics_listen": "0.0.0.0:9091",
+  "providers": {
+    "approval": "openbao",
+    "credential": "openbao",
+    "settings": {
+      "openbao": {
+        "bao_addr": "http://proxyd-auditor:8080",
+        "mount": "auth/approval",
+        "ca_cert_file": "",
+        "allow_http": true
+      }
+    }
+  },
+  "allow_plain_http": true,
+  "agents": [
+    {
+      "name": "bot-compose",
+      "credential_sha256": "5dd35f9067f92ade244f02a9e59db0f49eaa04985acd7ae87a12527bf14b6d6f",
+      "enrollment_token_file": "/run/secrets/proxyd-cmd/bot-compose.token",
+      "allowed_scopes": ["read"],
+      "allowed_paths": {
+        "read": ["secret/data/app"]
+      },
+      "max_concurrent": 2,
+      "rate_per_minute": 60
+    }
+  ]
+}
