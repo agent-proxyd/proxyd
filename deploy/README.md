@@ -7,9 +7,10 @@ It is a separate process. It is not an OpenBao plugin.
 Agents call tools over MCP.
 The master requests human approval through an approval provider.
 The OpenBao plugin is the first optional provider adapter.
-The current alpha code requires that plugin.
-The master spends the approved token itself.
-The agent never sees an enrollment token or an issued token.
+The default alpha build includes the OpenBao adapter.
+The config selects one approval provider and one credential provider.
+The master spends the approved grant itself.
+The agent never sees an enrollment token, grant, or credential.
 
 Run `proxyd-cmd` on the Nebula mesh only.
 Never put it on the open web.
@@ -66,9 +67,17 @@ Hash one credential with `sha256sum` before use.
 ```json
 {
   "listen": "0.0.0.0:8471",
-  "bao_addr": "https://bao.mesh.example:8200",
-  "mount": "auth/approval",
-  "ca_cert_file": "/run/secrets/proxyd-cmd/ca.pem",
+  "providers": {
+    "approval": "openbao",
+    "credential": "openbao",
+    "settings": {
+      "openbao": {
+        "bao_addr": "https://bao.mesh.example:8200",
+        "mount": "auth/approval",
+        "ca_cert_file": "/run/secrets/proxyd-cmd/ca.pem"
+      }
+    }
+  },
   "allow_plain_http": true,
   "agents": [
     {
@@ -104,8 +113,12 @@ Stdio mode serves one named local agent.
 Use `--stdio-agent bot-1` for a local MCP client.
 Local process access is the gate in stdio mode.
 
-The current alpha config uses OpenBao provider fields.
-The provider-neutral config is planned work.
+The `providers` section selects one approval provider and one credential provider.
+The OpenBao adapter is the built-in provider in the default build.
+The master refuses startup when either provider selection is missing or unknown.
+Each provider adapter validates its own settings.
+Build without the `openbao` feature to remove the OpenBao dependency.
+Tests inject in-process fake providers.
 
 ## Image
 

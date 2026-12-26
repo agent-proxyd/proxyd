@@ -1,19 +1,151 @@
 //! Optional OpenBao approval and secret provider adapter.
 
 use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use proxyd_core::{
-    ApprovalProvider, ApprovalRequest, ApprovalStart, HandleStatus, PollResponse, ProviderError,
-    SecretReader, SecretString,
+    ApprovalProvider, ApprovalRequest, ApprovalStart, CredentialProvider, CredentialRequest,
+    HandleStatus, PollResponse, ProviderError, SecretString, TargetCredential,
 };
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, Response, StatusCode};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 const MAX_REPLY_BYTES: usize = 1 << 20;
 const DEFAULT_EXPIRES_SECONDS: u64 = 3600;
+
+/// OpenBao provider settings from the master provider config.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenBaoConfig {
+    /// OpenBao server URL.
+    #[serde(default)]
+    pub bao_addr: String,
+
+    /// OpenBao auth mount path.
+    #[serde(default)]
+    pub mount: String,
+
+    /// Optional CA certificate file for OpenBao calls.
+    #[serde(default)]
+    pub ca_cert_file: String,
+}
+
+impl OpenBaoConfig {
+    /// Parse one provider settings value.
+    pub fn from_value(value: &Value) -> Result<Self, ProviderError> {
+        serde_json::from_value(value.clone())
+            .map_err(|_| ProviderError::Setup("OpenBao provider settings are invalid".to_string()))
+    }
+
+    /// Return the normalized auth mount path.
+    pub fn effective_mount(&self) -> String {
+        let trimmed = self.mount.trim_matches('/');
+        if trimmed.is_empty() {
+            "auth/approval".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+
+    /// Validate the URL and the optional CA certificate file.
+    pub fn validate(&self) -> Result<(), ProviderError> {
+        validate_bao_addr(&self.bao_addr)?;
+        if !self.ca_cert_file.is_empty() {
+            check_trusted_file(Path::new(&self.ca_cert_file))?;
+        }
+        Ok(())
+    }
+}
+
+/// Validate the OpenBao URL. HTTPS needs a host. HTTP must be loopback IP.
+fn validate_bao_addr(addr: &str) -> Result<(), ProviderError> {
+    let bad = || ProviderError::Setup(format!("bao_addr {addr:?} is not a valid URL"));
+    let Some((scheme, rest)) = addr.split_once("://") else {
+        return Err(bad());
+    };
+    if !matches!(scheme, "https" | "http") {
+        return Err(bad());
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.chars().any(char::is_whitespace) || authority.contains('@')
+    {
+        return Err(bad());
+    }
+    let host = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let Some((host, _)) = after_bracket.split_once(']') else {
+            return Err(bad());
+        };
+        host
+    } else {
+        authority
+            .rsplit_once(':')
+            .map(|(host, _)| host)
+            .unwrap_or(authority)
+    };
+    if host.is_empty() {
+        return Err(bad());
+    }
+    if scheme == "http" {
+        let Ok(ip) = host.parse::<std::net::IpAddr>() else {
+            return Err(ProviderError::Setup(
+                "bao_addr must use https, or http on loopback only".to_string(),
+            ));
+        };
+        if !ip.is_loopback() {
+            return Err(ProviderError::Setup(
+                "bao_addr must use https, or http on loopback only".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a CA file that another user can change.
+#[cfg(unix)]
+fn check_trusted_file(path: &Path) -> Result<(), ProviderError> {
+    use std::os::unix::fs::MetadataExt;
+
+    let info = fs::metadata(path)
+        .map_err(|err| ProviderError::Setup(format!("read ca_cert_file: {err}")))?;
+    if !info.is_file() {
+        return Err(ProviderError::Setup(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+    let uid = rustix::process::geteuid().as_raw();
+    if info.uid() != 0 && info.uid() != uid {
+        return Err(ProviderError::Setup(format!(
+            "{} is owned by another user",
+            path.display()
+        )));
+    }
+    if info.mode() & 0o022 != 0 {
+        return Err(ProviderError::Setup(format!(
+            "{} is group or world writable",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse a CA file that is not a regular file.
+#[cfg(not(unix))]
+fn check_trusted_file(path: &Path) -> Result<(), ProviderError> {
+    let info = fs::metadata(path)
+        .map_err(|err| ProviderError::Setup(format!("read ca_cert_file: {err}")))?;
+    if !info.is_file() {
+        return Err(ProviderError::Setup(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+    Ok(())
+}
 
 /// HTTP client for the optional OpenBao approval plugin.
 #[derive(Debug, Clone)]
@@ -24,6 +156,20 @@ pub struct OpenBaoProvider {
 }
 
 impl OpenBaoProvider {
+    /// Build one OpenBao provider from provider settings.
+    pub fn from_settings(settings: Option<&Value>) -> Result<Self, ProviderError> {
+        let value = settings.ok_or_else(|| {
+            ProviderError::Setup("missing settings for OpenBao provider".to_string())
+        })?;
+        let config = OpenBaoConfig::from_value(value)?;
+        config.validate()?;
+        Self::new(
+            &config.bao_addr,
+            &config.effective_mount(),
+            &config.ca_cert_file,
+        )
+    }
+
     /// Build one OpenBao provider client.
     pub fn new(bao_addr: &str, mount: &str, ca_cert_file: &str) -> Result<Self, ProviderError> {
         let mut builder = Client::builder()
@@ -186,7 +332,7 @@ impl ApprovalProvider for OpenBaoProvider {
         } else {
             HandleStatus::parse(status_text).ok_or(ProviderError::InvalidResponse)?
         };
-        let token = if status == HandleStatus::Approved {
+        let grant = if status == HandleStatus::Approved {
             reply
                 .get("auth")
                 .and_then(Value::as_object)
@@ -197,16 +343,27 @@ impl ApprovalProvider for OpenBaoProvider {
         } else {
             None
         };
-        Ok(PollResponse { status, token })
+        Ok(PollResponse { status, grant })
     }
 }
 
 #[async_trait]
-impl SecretReader for OpenBaoProvider {
-    async fn read_secret(&self, token: &SecretString, path: &str) -> Result<Value, ProviderError> {
+impl CredentialProvider for OpenBaoProvider {
+    async fn resolve_credential(
+        &self,
+        request: CredentialRequest,
+    ) -> Result<TargetCredential, ProviderError> {
         let reply = self
-            .send(Method::GET, path, Some(token), None, read_failed)
+            .send(
+                Method::GET,
+                &request.path,
+                Some(&request.grant),
+                None,
+                read_failed,
+            )
             .await?;
-        Ok(reply.get("data").cloned().unwrap_or(Value::Null))
+        Ok(TargetCredential::new(
+            reply.get("data").cloned().unwrap_or(Value::Null),
+        ))
     }
 }

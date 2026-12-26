@@ -7,6 +7,7 @@ pub mod audit;
 pub mod config;
 pub mod error;
 pub mod mcp;
+pub mod providers;
 pub mod serve;
 pub mod server;
 

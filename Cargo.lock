@@ -958,6 +958,7 @@ dependencies = [
  "async-trait",
  "proxyd-core",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror",

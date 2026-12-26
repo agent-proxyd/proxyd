@@ -1,6 +1,6 @@
 # proxyd
 
-> Approval-gated command proxy suite for agents. The current alpha service is `proxyd-cmd`, written in Rust with strict safety guardrails. The OpenBao plugin is an optional first provider adapter. The target core is provider-neutral, with one-shot minions and bounded output.
+> Approval-gated command proxy suite for agents. The current alpha service is `proxyd-cmd`, written in Rust with strict safety guardrails. The core uses provider-neutral approval and credential interfaces. The OpenBao plugin is an optional provider adapter selected in config. One-shot minions and bounded output are on the target path.
 
 ## Core docs
 

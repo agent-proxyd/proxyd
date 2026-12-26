@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use serde_json::Value;
 
 /// Configuration for the command proxy master.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -10,17 +11,9 @@ pub struct Config {
     #[serde(default)]
     pub listen: String,
 
-    /// OpenBao server URL.
+    /// Provider selection and provider-specific settings.
     #[serde(default)]
-    pub bao_addr: String,
-
-    /// OpenBao auth mount path.
-    #[serde(default)]
-    pub mount: String,
-
-    /// Optional CA certificate file for OpenBao calls.
-    #[serde(default)]
-    pub ca_cert_file: String,
+    pub providers: ProvidersConfig,
 
     /// TLS certificate file for the listener.
     #[serde(default)]
@@ -56,16 +49,23 @@ impl Config {
             &self.listen
         }
     }
+}
 
-    /// Return the normalized auth mount path.
-    pub fn effective_mount(&self) -> String {
-        let trimmed = self.mount.trim_matches('/');
-        if trimmed.is_empty() {
-            "auth/approval".to_string()
-        } else {
-            trimmed.to_string()
-        }
-    }
+/// Provider selection and opaque provider settings.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProvidersConfig {
+    /// Approval and policy provider name.
+    #[serde(default)]
+    pub approval: String,
+
+    /// Credential provider name.
+    #[serde(default)]
+    pub credential: String,
+
+    /// Provider settings by provider name.
+    #[serde(default)]
+    pub settings: BTreeMap<String, Value>,
 }
 
 /// One agent and its allowed scopes and paths.

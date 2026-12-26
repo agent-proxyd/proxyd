@@ -2,4 +2,5 @@ mod config_tests;
 mod core_tests;
 mod mcp_tests;
 mod poll_tests;
+mod provider_tests;
 mod support;

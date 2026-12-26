@@ -10,7 +10,7 @@ use crate::audit::AuditSink;
 use crate::config::load_config;
 use crate::server::Server;
 
-use super::support::{hash_hex, MemoryAudit};
+use super::support::{hash_hex, openbao_providers, MemoryAudit};
 
 fn json_str(value: &str) -> String {
     serde_json::to_string(value).unwrap()
@@ -18,7 +18,7 @@ fn json_str(value: &str) -> String {
 
 fn write_perm_config(dir: &Path, extra: &str, token_path: &str) -> PathBuf {
     let raw = format!(
-        r#"{{"bao_addr":"https://bao.mesh.example:8200","agents":[{{"name":"bot-a","credential_sha256":{},"enrollment_token_file":{}}}]{} }}"#,
+        r#"{{"providers":{{"approval":"openbao","credential":"openbao","settings":{{"openbao":{{"bao_addr":"https://bao.mesh.example:8200"}}}}}},"agents":[{{"name":"bot-a","credential_sha256":{},"enrollment_token_file":{}}}]{} }}"#,
         json_str(&"ab".repeat(32)),
         json_str(token_path),
         extra
@@ -36,8 +36,7 @@ fn audit_sink() -> Arc<dyn AuditSink> {
 fn proxy_cfg(listen: &str) -> Config {
     Config {
         listen: listen.to_string(),
-        bao_addr: "https://bao.mesh.example:8200".to_string(),
-        mount: "auth/approval".to_string(),
+        providers: openbao_providers("https://bao.mesh.example:8200"),
         agents: vec![AgentConfig {
             name: "bot-a".to_string(),
             credential_sha256: hash_hex("cred-a"),
@@ -165,7 +164,7 @@ fn new_server_rejects_invalid_agent_label_name() {
 #[test]
 fn duplicate_credentials_rejected() {
     let cfg = Config {
-        bao_addr: "https://bao.mesh.example:8200".to_string(),
+        providers: openbao_providers("https://bao.mesh.example:8200"),
         agents: vec![
             AgentConfig {
                 name: "bot-a".to_string(),
@@ -188,8 +187,7 @@ fn duplicate_credentials_rejected() {
 #[test]
 fn new_server_rejects_bad_allowed_paths() {
     let build = |paths: BTreeMap<String, Vec<String>>| Config {
-        bao_addr: "http://127.0.0.1:1".to_string(),
-        mount: "auth/approval".to_string(),
+        providers: openbao_providers("http://127.0.0.1:1"),
         agents: vec![AgentConfig {
             name: "bot-a".to_string(),
             credential_sha256: hash_hex("cred-a"),
