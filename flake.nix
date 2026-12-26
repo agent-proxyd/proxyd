@@ -57,6 +57,20 @@
             };
           };
 
+          proxyd-auditor = pkgs.rustPlatform.buildRustPackage {
+            pname = "proxyd-auditor";
+            inherit version;
+            src = ./.;
+            cargoLock.lockFile = ./Cargo.lock;
+            cargoBuildFlags = [ "--package" "proxyd-auditor" ];
+            meta = with pkgs.lib; {
+              description = "Logging OpenBao test provider for proxyd";
+              homepage = "https://github.com/agent-proxyd/proxyd";
+              license = licenses.agpl3Plus;
+              maintainers = [ ];
+            };
+          };
+
           proxyd-cmd-image = pkgs.dockerTools.buildLayeredImage {
             name = "proxyd-cmd";
             tag = version;
@@ -68,6 +82,22 @@
               Entrypoint = [ "/bin/proxyd-cmd" ];
               ExposedPorts = {
                 "8471/tcp" = { };
+              };
+              User = "65534:65534";
+            };
+          };
+
+          proxyd-auditor-image = pkgs.dockerTools.buildLayeredImage {
+            name = "proxyd-auditor";
+            tag = version;
+            contents = [
+              proxyd-auditor
+              pkgs.cacert
+            ];
+            config = {
+              Entrypoint = [ "/bin/proxyd-auditor" ];
+              ExposedPorts = {
+                "8080/tcp" = { };
               };
               User = "65534:65534";
             };

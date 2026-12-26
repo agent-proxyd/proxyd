@@ -1,0 +1,25 @@
+[package]
+name = "proxyd-auditor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "proxyd_auditor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "proxyd-auditor"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+clap.workspace = true
+proxyd-core = { path = "../proxyd-core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

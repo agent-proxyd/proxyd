@@ -128,9 +128,14 @@ OCI is the Open Container Initiative image format.
 ```fish
 nix build .#proxyd-cmd-image
 docker load < result
+nix build .#proxyd-auditor-image
+docker load < result
 ```
 
-Push the image to your own registry.
+The `proxyd-auditor` image is a logging OpenBao test provider.
+It is for test deployments only.
+
+Push the images to your own registry.
 Pin the image digest in the deployment.
 Edit `deploy/k3s/proxyd-cmd.yaml` before use.
 Create the config map and secret yourself.
