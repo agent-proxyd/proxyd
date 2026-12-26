@@ -43,6 +43,20 @@
             };
           };
 
+          proxyd-minion = pkgs.rustPlatform.buildRustPackage {
+            pname = "proxyd-minion";
+            inherit version;
+            src = ./.;
+            cargoLock.lockFile = ./Cargo.lock;
+            cargoBuildFlags = [ "--package" "proxyd-minion" ];
+            meta = with pkgs.lib; {
+              description = "One-shot worker for proxyd";
+              homepage = "https://github.com/agent-proxyd/proxyd";
+              license = licenses.agpl3Plus;
+              maintainers = [ ];
+            };
+          };
+
           proxyd-cmd-image = pkgs.dockerTools.buildLayeredImage {
             name = "proxyd-cmd";
             tag = version;
