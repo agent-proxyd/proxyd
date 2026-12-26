@@ -16,6 +16,7 @@ The plugin lives in `agent-proxyd/openbao-plugin-auth-approval`.
 
 - [architecture.md](architecture.md): current Rust workspace, provider model, minion lifecycle, and code map.
 - [diagrams.md](diagrams.md): Mermaid JS MCP adapter and planned minion flow.
+- [auditor.md](auditor.md): logging OpenBao test provider for local and cluster tests.
 - [SECURITY.md](../../SECURITY.md): threat model, limits, and reporting policy.
 - [deploy/README.md](../../deploy/README.md): config, image, MCP tools, and minion notes.
 - [README.md](../../README.md): project status, layout, build steps, and license.
@@ -26,6 +27,7 @@ The plugin lives in `agent-proxyd/openbao-plugin-auth-approval`.
 - Master code and tests: `crates/proxyd-cmd/`.
 - Optional OpenBao provider: `crates/proxyd-provider-openbao/`.
 - One-shot worker code and tests: `crates/proxyd-minion/`.
+- Test provider code: `crates/proxyd-auditor/`.
 - Task and result types: `crates/proxyd-core/src/task.rs`.
 - Deployment examples: `deploy/`.
 - Threat model and limits: `SECURITY.md`.

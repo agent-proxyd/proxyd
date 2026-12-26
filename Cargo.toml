@@ -5,6 +5,7 @@ members = [
     "crates/proxyd-provider-openbao",
     "crates/proxyd-cmd",
     "crates/proxyd-minion",
+    "crates/proxyd-auditor",
 ]
 
 [workspace.package]

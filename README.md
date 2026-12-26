@@ -38,6 +38,7 @@ The master runs one one-shot `proxyd-minion` Job for each command.
 | `crates/proxyd-cmd/` | Master daemon, provider selection, MCP adapter, config, HTTP/stdio serving. |
 | `crates/proxyd-provider-openbao/` | Optional OpenBao HTTP provider adapter, enabled by the default `openbao` feature. |
 | `crates/proxyd-minion/` | One-shot worker that runs one bounded command task. |
+| `crates/proxyd-auditor/` | Logging OpenBao test provider for local and cluster tests. |
 | `deploy/k3s/proxyd-cmd.yaml` | Example Deployment, Service, and NetworkPolicy. |
 | `deploy/k3s/minion/` | Example RBAC, NetworkPolicy, and Job template. |
 | `deploy/README.md` | Deployment, config, image, and minion notes. |
@@ -63,12 +64,20 @@ Run the live process MCP test:
 nix develop --command cargo test -p proxyd-cmd --test live_mcp
 ```
 
-Build the binary and OCI image:
+Run the test provider directly:
+
+```fish
+nix develop --command cargo run -p proxyd-auditor -- --listen 127.0.0.1:8080
+```
+
+Build the binaries and OCI images:
 
 ```fish
 nix build
 nix build .#proxyd-minion
+nix build .#proxyd-auditor
 nix build .#proxyd-cmd-image
+nix build .#proxyd-auditor-image
 ```
 
 ## Deploy

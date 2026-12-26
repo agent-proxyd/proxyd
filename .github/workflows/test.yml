@@ -44,5 +44,11 @@ jobs:
       - name: Build minion package
         run: nix build -L .#proxyd-minion
 
+      - name: Build auditor package
+        run: nix build -L .#proxyd-auditor
+
       - name: Build image
         run: nix build -L .#proxyd-cmd-image
+
+      - name: Build auditor image
+        run: nix build -L .#proxyd-auditor-image

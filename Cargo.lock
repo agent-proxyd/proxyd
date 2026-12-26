@@ -901,6 +901,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxyd-auditor"
+version = "0.0.1-alpha.0"
+dependencies = [
+ "axum",
+ "clap",
+ "proxyd-core",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "proxyd-cmd"
 version = "0.0.1-alpha.0"
 dependencies = [
@@ -909,6 +921,7 @@ dependencies = [
  "axum-server",
  "clap",
  "hex",
+ "proxyd-auditor",
  "proxyd-core",
  "proxyd-provider-openbao",
  "rand 0.8.8",

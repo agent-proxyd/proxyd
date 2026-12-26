@@ -5,16 +5,9 @@ use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
-use proxyd_core::{validate_scope, validate_secret_path, HandleStatus};
+use proxyd_auditor::ProxydAuditor;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
@@ -23,110 +16,15 @@ use tokio::process::{ChildStdin, ChildStdout, Command};
 const REASON: &str = "capture live request";
 const CLAIM_VALUE: &str = "web01-live";
 
-// ProxydAuditor is the logging OpenBao test fixture.
-// It records the request fields that proxyd sends.
-struct ProxydAuditor {
-    addr: String,
-    log: AuditorLog,
-}
-
-type AuditorLog = Arc<Mutex<Vec<Value>>>;
-
-fn push_log(log: &AuditorLog, entry: Value) {
-    log.lock().unwrap().push(entry);
-}
-
-async fn auditor_login(State(log): State<AuditorLog>, body: Bytes) -> Response {
-    let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let scope = value.get("scope").and_then(Value::as_str).unwrap_or("");
-    let path = value
-        .get("claims")
-        .and_then(|claims| claims.get("path"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    push_log(
-        &log,
-        json!({
-            "request": "login",
-            "method": "POST",
-            "path": "/v1/auth/approval/login",
-            "agent_id": value.get("agent_id").cloned().unwrap_or(Value::Null),
-            "scope": value.get("scope").cloned().unwrap_or(Value::Null),
-            "scope_valid": validate_scope(scope).is_ok(),
-            "path_valid": validate_secret_path(path).is_ok(),
-            "reason": value.get("reason").cloned().unwrap_or(Value::Null),
-            "claims": value.get("claims").cloned().unwrap_or(Value::Null),
-            "agent_token_ok": value.get("agent_token").and_then(Value::as_str)
-                == Some("enroll-live"),
-        }),
-    );
-    Json(json!({
-        "data": {
-            "request_id": "req-live",
-            "poll_token": "poll-live",
-            "status": HandleStatus::Pending.as_str(),
-            "expires_in_seconds": 45
-        }
-    }))
-    .into_response()
-}
-
-async fn auditor_poll(State(log): State<AuditorLog>, body: Bytes) -> Response {
-    let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    push_log(
-        &log,
-        json!({
-            "request": "poll",
-            "method": "POST",
-            "path": "/v1/auth/approval/poll",
-            "request_id": value.get("request_id").cloned().unwrap_or(Value::Null),
-            "poll_token_ok": value.get("poll_token").and_then(Value::as_str)
-                == Some("poll-live"),
-        }),
-    );
-    Json(json!({
-        "data": {"status": HandleStatus::Approved.as_str()},
-        "auth": {"client_token": "issued-live-secret"}
-    }))
-    .into_response()
-}
-
-async fn auditor_secret(State(log): State<AuditorLog>, headers: HeaderMap) -> Response {
-    let token_ok = headers
-        .get("X-Vault-Token")
-        .and_then(|value| value.to_str().ok())
-        == Some("issued-live-secret");
-    push_log(
-        &log,
-        json!({
-            "request": "secret",
-            "method": "GET",
-            "path": "/v1/secret/data/app",
-            "token_ok": token_ok,
-        }),
-    );
-    if !token_ok {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    Json(json!({"data": {"data": {"password": "hunter2"}}})).into_response()
-}
-
-async fn start_proxyd_auditor() -> ProxydAuditor {
+async fn start_proxyd_auditor() -> (String, ProxydAuditor) {
+    let auditor = ProxydAuditor::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let log: AuditorLog = Arc::new(Mutex::new(Vec::new()));
-    let app = Router::new()
-        .route("/v1/auth/approval/login", post(auditor_login))
-        .route("/v1/auth/approval/poll", post(auditor_poll))
-        .route("/v1/secret/data/app", get(auditor_secret))
-        .with_state(Arc::clone(&log));
+    let app = auditor.router();
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    ProxydAuditor {
-        addr: format!("http://{addr}"),
-        log,
-    }
+    (format!("http://{addr}"), auditor)
 }
 
 fn hash_hex(value: &str) -> String {
@@ -167,42 +65,51 @@ fn write_config(dir: &Path, bao_url: &str, listen: &str) -> PathBuf {
     path
 }
 
-fn show_captured(log: &AuditorLog, stderr: &str) {
+fn show_captured(auditor: &ProxydAuditor, stderr: &str) {
     if std::env::var_os("PROXYD_LIVE_SHOW").is_none() {
         return;
     }
-    let entries = log.lock().unwrap().clone();
     println!(
         "proxyd-auditor requests:\n{}",
-        serde_json::to_string_pretty(&entries).unwrap()
+        serde_json::to_string_pretty(&auditor.snapshot()).unwrap()
     );
     println!("audit stderr:\n{stderr}");
 }
 
-fn assert_auditor_log(log: &AuditorLog, reason: &str) {
-    let entries = log.lock().unwrap().clone();
+fn assert_auditor_log(auditor: &ProxydAuditor, reason: &str) {
+    let entries = auditor.snapshot();
     assert_eq!(entries.len(), 3, "requests: {entries:?}");
 
     let login = &entries[0];
     assert_eq!(login["request"], "login");
     assert_eq!(login["agent_id"], "bot-live");
+    assert_eq!(login["agent_valid"], true);
     assert_eq!(login["scope"], "read");
     assert_eq!(login["scope_valid"], true);
     assert_eq!(login["path_valid"], true);
-    assert_eq!(login["reason"], reason);
-    assert_eq!(login["claims"]["path"], "secret/data/app");
-    assert_eq!(login["claims"]["target"], CLAIM_VALUE);
-    assert_eq!(login["agent_token_ok"], true);
+    let claim_keys = login["claim_keys"].as_array().unwrap();
+    assert!(claim_keys.iter().any(|key| key == "path"));
+    assert!(claim_keys.iter().any(|key| key == "target"));
+    assert_eq!(login["reason_bytes"], reason.len());
+    assert_eq!(login["agent_token_present"], true);
 
     let poll = &entries[1];
     assert_eq!(poll["request"], "poll");
-    assert_eq!(poll["request_id"], "req-live");
     assert_eq!(poll["poll_token_ok"], true);
+    assert_eq!(poll["status"], "approved");
 
     let secret = &entries[2];
     assert_eq!(secret["request"], "secret");
-    assert_eq!(secret["path"], "/v1/secret/data/app");
+    assert_eq!(secret["path_valid"], true);
     assert_eq!(secret["token_ok"], true);
+
+    let captured = serde_json::to_string(&entries).unwrap();
+    for forbidden in [reason, CLAIM_VALUE, "secret/data/app", "enroll-live"] {
+        assert!(
+            !captured.contains(forbidden),
+            "auditor log leaked {forbidden}: {captured}"
+        );
+    }
 }
 
 fn assert_audit(stderr: &str, reason: &str) {
@@ -276,9 +183,9 @@ async fn post_mcp(client: &reqwest::Client, url: &str, request: Value) -> Value 
 
 #[tokio::test]
 async fn stdio_mcp_process_captures_requests() {
-    let auditor = start_proxyd_auditor().await;
+    let (bao_url, auditor) = start_proxyd_auditor().await;
     let dir = tempfile::tempdir().unwrap();
-    let cfg = write_config(dir.path(), &auditor.addr, "127.0.0.1:8471");
+    let cfg = write_config(dir.path(), &bao_url, "127.0.0.1:8471");
     let mut child = Command::new(env!("CARGO_BIN_EXE_proxyd-cmd"))
         .args([
             "--config",
@@ -378,8 +285,8 @@ async fn stdio_mcp_process_captures_requests() {
     )
     .await;
     assert_eq!(
-        secret["result"]["structuredContent"]["data"]["data"]["password"],
-        "hunter2"
+        secret["result"]["structuredContent"]["data"]["data"]["value"],
+        "proxyd-auditor"
     );
 
     drop(stdin);
@@ -390,19 +297,19 @@ async fn stdio_mcp_process_captures_requests() {
     assert!(status.success(), "server exited with {status}");
     let mut stderr_text = String::new();
     stderr.read_to_string(&mut stderr_text).await.unwrap();
-    assert_auditor_log(&auditor.log, REASON);
+    assert_auditor_log(&auditor, REASON);
     assert_audit(&stderr_text, REASON);
-    show_captured(&auditor.log, &stderr_text);
+    show_captured(&auditor, &stderr_text);
 }
 
 #[tokio::test]
 async fn http_mcp_process_captures_requests() {
-    let auditor = start_proxyd_auditor().await;
+    let (bao_url, auditor) = start_proxyd_auditor().await;
     let dir = tempfile::tempdir().unwrap();
     let probe = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = probe.local_addr().unwrap();
     drop(probe);
-    let cfg = write_config(dir.path(), &auditor.addr, &addr.to_string());
+    let cfg = write_config(dir.path(), &bao_url, &addr.to_string());
     let mut child = Command::new(env!("CARGO_BIN_EXE_proxyd-cmd"))
         .args(["--config", cfg.to_str().unwrap()])
         .stdin(Stdio::null())
@@ -496,15 +403,15 @@ async fn http_mcp_process_captures_requests() {
     )
     .await;
     assert_eq!(
-        secret["result"]["structuredContent"]["data"]["data"]["password"],
-        "hunter2"
+        secret["result"]["structuredContent"]["data"]["data"]["value"],
+        "proxyd-auditor"
     );
 
     child.start_kill().unwrap();
     let _ = child.wait().await;
     let mut stderr_text = String::new();
     stderr.read_to_string(&mut stderr_text).await.unwrap();
-    assert_auditor_log(&auditor.log, REASON);
+    assert_auditor_log(&auditor, REASON);
     assert_audit(&stderr_text, REASON);
-    show_captured(&auditor.log, &stderr_text);
+    show_captured(&auditor, &stderr_text);
 }

@@ -11,6 +11,7 @@ The Rust workspace holds these crates:
 - `crates/proxyd-cmd`: master binary, config loading, provider selection, MCP adapter, HTTP/stdio serving, audit.
 - `crates/proxyd-provider-openbao`: optional HTTP provider adapter behind the `openbao` Cargo feature.
 - `crates/proxyd-minion`: one-shot worker that reads one task file, runs one command, and writes one bounded result JSON.
+- `crates/proxyd-auditor`: logging OpenBao test provider that records sanitized requests.
 
 The master speaks MCP over HTTP and stdio.
 It maps one bearer credential to one enrolled agent.
@@ -85,6 +86,8 @@ The agent gets only the handle and the bounded result.
 | `crates/proxyd-core/src/minion.rs` | Scope-to-type mapping and Job template. |
 | `crates/proxyd-core/src/task.rs` | Minion task and result types with validation. |
 | `crates/proxyd-minion/src/lib.rs` | Bounded one-shot command execution and process cleanup. |
+| `crates/proxyd-auditor/src/lib.rs` | Logging OpenBao test provider routes and request log. |
+| `crates/proxyd-auditor/src/main.rs` | Test provider listener entrypoint. |
 | `crates/proxyd-cmd/src/server.rs` | Agents, handles, rate limits, tool operations. |
 | `crates/proxyd-cmd/src/providers.rs` | Provider selection and construction. |
 | `crates/proxyd-cmd/src/mcp.rs` | MCP JSON-RPC, HTTP router, stdio server. |
