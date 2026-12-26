@@ -1,0 +1,38 @@
+//! Approval-gated command proxy master library.
+
+#![forbid(unsafe_code)]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+pub mod audit;
+pub mod config;
+pub mod error;
+pub mod mcp;
+pub mod serve;
+pub mod server;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use audit::{AuditSink, StderrAudit};
+use error::{AppError, AppResult};
+use mcp::router;
+use server::Server;
+
+/// Load config, build the server, and serve MCP over stdio or HTTP.
+pub async fn run(config_path: &Path, stdio_agent: Option<&str>) -> AppResult<()> {
+    let cfg = config::load_config(config_path)?;
+    let audit: Arc<dyn AuditSink> = Arc::new(StderrAudit);
+    let server = Arc::new(Server::new(cfg.clone(), audit)?);
+    let _expiry_task = server.start_expiry_task();
+    if let Some(name) = stdio_agent {
+        let Some(agent) = server.agent(name) else {
+            return Err(AppError::Message("unknown stdio agent".to_string()));
+        };
+        return server.serve_stdio(agent).await;
+    }
+    let app = router(Arc::clone(&server));
+    serve::serve(&cfg, app).await
+}

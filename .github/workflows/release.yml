@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - name: Test
+        run: nix develop --command cargo test --workspace
+
+      - name: Build
+        run: nix build -L .#proxyd-cmd
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp result/bin/proxyd-cmd dist/proxyd-cmd
+          chmod +x dist/proxyd-cmd
+          tar -C dist -czf "dist/proxyd-cmd_${GITHUB_REF_NAME}_Linux_x86_64.tar.gz" proxyd-cmd
+          (cd dist && sha256sum proxyd-cmd_*.tar.gz > checksums.txt)
+          GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" gh release create "$GITHUB_REF_NAME" \
+            dist/proxyd-cmd_*.tar.gz dist/checksums.txt \
+            --title "$GITHUB_REF_NAME" --generate-notes
+
+      - name: Set up Go for cosign
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.27.5"
+
+      - name: Install cosign
+        run: |
+          go install github.com/sigstore/cosign/v2/cmd/cosign@v2.6.6
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Sign checksums
+        run: cosign sign-blob --yes --bundle dist/checksums.txt.bundle dist/checksums.txt
+
+      - name: Upload signature
+        run: gh release upload "$GITHUB_REF_NAME" dist/checksums.txt.bundle --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

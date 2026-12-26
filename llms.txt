@@ -1,0 +1,18 @@
+# proxyd
+
+> Approval-gated command proxy suite for agents. The current alpha service is `proxyd-cmd`, written in Rust with strict safety guardrails. The OpenBao plugin is an optional first provider adapter. The target core is provider-neutral, with one-shot minions and bounded output.
+
+## Core docs
+
+- [LLM wiki index](docs/llm-wiki/README.md): compact project context for LLM agents.
+- [Architecture](docs/llm-wiki/architecture.md): Rust workspace, current alpha limits, provider model, and code map.
+- [Diagrams](docs/llm-wiki/diagrams.md): Mermaid JS MCP adapter and planned minion flows.
+- [SECURITY.md](SECURITY.md): threat model, Rust safety rules, and reporting policy.
+- [AGENTS.md](AGENTS.md): code, test, language, and GitHub rules.
+- [CONTRIBUTING.md](CONTRIBUTING.md): contribution and CLA rules.
+
+## Repository docs
+
+- [README](README.md): project status, layout, build steps, and license.
+- [Deployment](deploy/README.md): config, MCP tools, image, and minion notes.
+- [OpenBao plugin](https://github.com/agent-proxyd/openbao-plugin-auth-approval): optional MIT provider plugin.

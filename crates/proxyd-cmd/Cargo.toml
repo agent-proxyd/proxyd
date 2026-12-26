@@ -1,0 +1,39 @@
+[package]
+name = "proxyd-cmd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "proxyd-cmd"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+axum-server.workspace = true
+clap.workspace = true
+hex.workspace = true
+proxyd-core = { path = "../proxyd-core" }
+proxyd-provider-openbao = { path = "../proxyd-provider-openbao" }
+rand.workspace = true
+rustix.workspace = true
+rustls.workspace = true
+rustls-pemfile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tower = { version = "0.5", features = ["util"] }

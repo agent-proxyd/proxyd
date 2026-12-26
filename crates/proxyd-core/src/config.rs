@@ -1,0 +1,164 @@
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+/// Configuration for the command proxy master.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Listener address.
+    #[serde(default)]
+    pub listen: String,
+
+    /// OpenBao server URL.
+    #[serde(default)]
+    pub bao_addr: String,
+
+    /// OpenBao auth mount path.
+    #[serde(default)]
+    pub mount: String,
+
+    /// Optional CA certificate file for OpenBao calls.
+    #[serde(default)]
+    pub ca_cert_file: String,
+
+    /// TLS certificate file for the listener.
+    #[serde(default)]
+    pub tls_cert_file: String,
+
+    /// TLS key file for the listener.
+    #[serde(default)]
+    pub tls_key_file: String,
+
+    /// Client CA file for mTLS on the listener.
+    #[serde(default)]
+    pub client_ca_file: String,
+
+    /// Allow plain HTTP on a non-loopback listener.
+    #[serde(default)]
+    pub allow_plain_http: bool,
+
+    /// Configured agents.
+    #[serde(default)]
+    pub agents: Vec<AgentConfig>,
+
+    /// Minion catalog and scope mapping.
+    #[serde(default)]
+    pub minions: MinionConfig,
+}
+
+impl Config {
+    /// Return the configured listen address or the loopback default.
+    pub fn effective_listen(&self) -> &str {
+        if self.listen.is_empty() {
+            "127.0.0.1:8471"
+        } else {
+            &self.listen
+        }
+    }
+
+    /// Return the normalized auth mount path.
+    pub fn effective_mount(&self) -> String {
+        let trimmed = self.mount.trim_matches('/');
+        if trimmed.is_empty() {
+            "auth/approval".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+}
+
+/// One agent and its allowed scopes and paths.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentConfig {
+    /// Agent name.
+    #[serde(default)]
+    pub name: String,
+
+    /// Hex SHA-256 of the agent bearer credential.
+    #[serde(default)]
+    pub credential_sha256: String,
+
+    /// File holding the agent bearer credential.
+    #[serde(default)]
+    pub credential_file: String,
+
+    /// File holding the OpenBao enrollment token.
+    #[serde(default)]
+    pub enrollment_token_file: String,
+
+    /// Scopes this agent may request.
+    #[serde(default)]
+    pub allowed_scopes: Vec<String>,
+
+    /// Allowed read path prefixes by scope.
+    #[serde(default)]
+    pub allowed_paths: BTreeMap<String, Vec<String>>,
+
+    /// Maximum pending requests for this agent.
+    #[serde(default)]
+    pub max_concurrent: i64,
+
+    /// Maximum requests each minute for this agent.
+    #[serde(default)]
+    pub rate_per_minute: i64,
+}
+
+impl AgentConfig {
+    /// Return the effective concurrency cap.
+    pub fn effective_max_concurrent(&self) -> u64 {
+        if self.max_concurrent <= 0 {
+            2
+        } else {
+            self.max_concurrent as u64
+        }
+    }
+
+    /// Return the effective per-minute request rate.
+    pub fn effective_rate_per_minute(&self) -> u64 {
+        if self.rate_per_minute <= 0 {
+            6
+        } else {
+            self.rate_per_minute as u64
+        }
+    }
+}
+
+/// Minion catalog and scope-to-type map.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MinionConfig {
+    /// Kubernetes namespace for minion Jobs.
+    #[serde(default)]
+    pub namespace: String,
+
+    /// Minion types by name.
+    #[serde(default)]
+    pub catalog: BTreeMap<String, MinionType>,
+
+    /// Scope names mapped to one minion type.
+    #[serde(default)]
+    pub scope_types: BTreeMap<String, String>,
+}
+
+/// One typed minion image and its bounds.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MinionType {
+    /// Digest-pinned container image.
+    #[serde(default)]
+    pub image: String,
+
+    /// Maximum wall-clock seconds.
+    #[serde(default)]
+    pub deadline_seconds: i64,
+
+    /// CPU limit.
+    #[serde(default)]
+    pub cpu_limit: String,
+
+    /// Memory limit.
+    #[serde(default)]
+    pub memory_limit: String,
+}

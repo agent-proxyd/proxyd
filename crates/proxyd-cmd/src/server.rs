@@ -1,0 +1,591 @@
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use proxyd_core::{
+    path_denied, path_under_prefix, validate_claims, validate_scope, validate_secret_path,
+    AgentConfig, ApprovalProvider, ApprovalRequest, Config, CoreError, HandleEntry, HandleStatus,
+    PollStart, SecretReader, SecretString,
+};
+use proxyd_provider_openbao::OpenBaoProvider;
+use rand::rngs::OsRng;
+use rand::RngCore;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+use crate::audit::{AuditLogger, AuditSink};
+use crate::config::{check_listener_tls, validate_agents, validate_bao_addr};
+use crate::error::{AppError, AppResult};
+
+/// Time after approval expiry when a handle remains open for collection.
+pub(crate) const HANDLE_COLLECT_GRACE: Duration = Duration::from_secs(5 * 60);
+const MAX_HANDLES: usize = 1024;
+const ONE_MINUTE: Duration = Duration::from_secs(60);
+const FALLBACK_EXPIRES_SECONDS: u64 = 3600;
+const EXPIRY_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Tool result type.
+pub(crate) type ToolResult = Result<Value, String>;
+
+/// Clock abstraction for handle expiry.
+pub(crate) trait Clock: Send + Sync {
+    /// Return the current monotonic time.
+    fn now(&self) -> Instant;
+}
+
+/// System monotonic clock.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+#[derive(Debug, Default)]
+struct AgentState {
+    pending: u64,
+    window: Option<Instant>,
+    count: u64,
+}
+
+/// Runtime state for one agent.
+#[derive(Debug)]
+pub(crate) struct AgentRuntime {
+    pub(crate) cfg: AgentConfig,
+    pub(crate) cred_hash: [u8; 32],
+    state: Mutex<AgentState>,
+}
+
+impl AgentRuntime {
+    fn new(cfg: AgentConfig, cred_hash: [u8; 32]) -> Self {
+        Self {
+            cfg,
+            cred_hash,
+            state: Mutex::new(AgentState::default()),
+        }
+    }
+
+    /// Enforce the per-agent rolling-minute rate limit.
+    pub(crate) fn allow(&self, now: Instant) -> bool {
+        let limit = self.cfg.effective_rate_per_minute();
+        let mut state = lock(&self.state);
+        if state
+            .window
+            .is_none_or(|window| now.saturating_duration_since(window) >= ONE_MINUTE)
+        {
+            state.window = Some(now);
+            state.count = 0;
+        }
+        if state.count >= limit {
+            return false;
+        }
+        state.count += 1;
+        true
+    }
+
+    /// Reserve one pending concurrency slot.
+    pub(crate) fn reserve(&self) -> bool {
+        let max = self.cfg.effective_max_concurrent();
+        let mut state = lock(&self.state);
+        if state.pending >= max {
+            return false;
+        }
+        state.pending += 1;
+        true
+    }
+
+    /// Release one pending concurrency slot.
+    pub(crate) fn release(&self) {
+        let mut state = lock(&self.state);
+        if state.pending > 0 {
+            state.pending -= 1;
+        }
+    }
+
+    /// Return whether this agent may request the scope.
+    pub(crate) fn scope_allowed(&self, scope: &str) -> bool {
+        self.cfg
+            .allowed_scopes
+            .iter()
+            .any(|allowed| allowed == scope)
+    }
+
+    /// Return whether this agent may read path in scope.
+    pub(crate) fn path_allowed(&self, scope: &str, path: &str) -> bool {
+        if path_denied(path) {
+            return false;
+        }
+        self.cfg.allowed_paths.get(scope).is_some_and(|prefixes| {
+            prefixes
+                .iter()
+                .any(|prefix| path_under_prefix(path, prefix))
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_count(&self) -> u64 {
+        lock(&self.state).pending
+    }
+}
+
+/// Shared proxy state.
+pub struct Server {
+    pub(crate) agents: BTreeMap<String, Arc<AgentRuntime>>,
+    pub(crate) handles: Mutex<HashMap<String, HandleEntry>>,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) approval: Arc<dyn ApprovalProvider>,
+    pub(crate) secrets: Arc<dyn SecretReader>,
+    audit: AuditLogger,
+}
+
+impl std::fmt::Debug for Server {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Server")
+            .field("agents", &self.agents.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn load_credential_hash(agent: &AgentConfig) -> AppResult<[u8; 32]> {
+    if !agent.credential_sha256.is_empty() {
+        let raw = hex::decode(&agent.credential_sha256).map_err(|_| {
+            AppError::Message(format!(
+                "agent {:?} credential_sha256 is not hex SHA-256",
+                agent.name
+            ))
+        })?;
+        let hash: [u8; 32] = raw.try_into().map_err(|_| {
+            AppError::Message(format!(
+                "agent {:?} credential_sha256 is not hex SHA-256",
+                agent.name
+            ))
+        })?;
+        return Ok(hash);
+    }
+    if !agent.credential_file.is_empty() {
+        let raw = std::fs::read_to_string(&agent.credential_file)
+            .map_err(|err| AppError::Message(format!("read credential file: {err}")))?;
+        let digest = Sha256::digest(raw.trim().as_bytes());
+        return Ok(digest.into());
+    }
+    Err(AppError::Message(format!(
+        "agent {:?} needs credential_sha256 or credential_file",
+        agent.name
+    )))
+}
+
+impl Server {
+    /// Build a server with the system clock and OpenBao provider.
+    pub fn new(cfg: Config, audit: Arc<dyn AuditSink>) -> AppResult<Self> {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        Self::new_with_clock(cfg, audit, clock)
+    }
+
+    /// Build a server with an explicit clock.
+    pub(crate) fn new_with_clock(
+        cfg: Config,
+        audit: Arc<dyn AuditSink>,
+        clock: Arc<dyn Clock>,
+    ) -> AppResult<Self> {
+        check_listener_tls(&cfg)?;
+        validate_bao_addr(&cfg.bao_addr)?;
+        validate_agents(&cfg)?;
+
+        let provider = Arc::new(OpenBaoProvider::new(
+            &cfg.bao_addr,
+            &cfg.effective_mount(),
+            &cfg.ca_cert_file,
+        )?);
+        let approval: Arc<dyn ApprovalProvider> = provider.clone();
+        let secrets: Arc<dyn SecretReader> = provider;
+
+        let mut agents = BTreeMap::new();
+        let mut seen_credentials: BTreeMap<[u8; 32], String> = BTreeMap::new();
+        for agent_cfg in &cfg.agents {
+            if agents.contains_key(&agent_cfg.name) {
+                return Err(AppError::Message(format!(
+                    "duplicate agent {:?}",
+                    agent_cfg.name
+                )));
+            }
+            let cred_hash = load_credential_hash(agent_cfg)?;
+            if let Some(other) = seen_credentials.get(&cred_hash) {
+                return Err(AppError::Message(format!(
+                    "agents {:?} and {:?} share one credential",
+                    other, agent_cfg.name
+                )));
+            }
+            seen_credentials.insert(cred_hash, agent_cfg.name.clone());
+            agents.insert(
+                agent_cfg.name.clone(),
+                Arc::new(AgentRuntime::new(agent_cfg.clone(), cred_hash)),
+            );
+        }
+
+        Ok(Self {
+            agents,
+            handles: Mutex::new(HashMap::new()),
+            clock,
+            approval,
+            secrets,
+            audit: AuditLogger::new(audit),
+        })
+    }
+
+    /// Find one agent by name.
+    pub(crate) fn agent(&self, name: &str) -> Option<Arc<AgentRuntime>> {
+        self.agents.get(name).cloned()
+    }
+
+    /// Authenticate a bearer credential with constant-time hash comparison.
+    pub(crate) fn authenticate(&self, credential: &str) -> Option<Arc<AgentRuntime>> {
+        if credential.is_empty() {
+            return None;
+        }
+        let sum: [u8; 32] = Sha256::digest(credential.as_bytes()).into();
+        let mut found = None;
+        for agent in self.agents.values() {
+            if bool::from(sum.ct_eq(&agent.cred_hash)) {
+                found = Some(Arc::clone(agent));
+            }
+        }
+        found
+    }
+
+    /// Write one audit event.
+    pub(crate) fn audit_log(
+        &self,
+        event: &str,
+        agent: Option<&AgentRuntime>,
+        scope: &str,
+        handle: &str,
+        status: &str,
+    ) {
+        let name = agent.map(|item| item.cfg.name.as_str()).unwrap_or("");
+        self.audit.log(event, name, scope, handle, status);
+    }
+
+    /// Expire handles at one explicit monotonic time.
+    pub(crate) fn expire_handles_at(&self, now: Instant) -> usize {
+        let mut expired_agents = Vec::new();
+        {
+            let mut handles = lock(&self.handles);
+            for entry in handles.values_mut() {
+                if entry.expire_if_due(now) {
+                    expired_agents.push(entry.agent.clone());
+                }
+            }
+        }
+        for name in &expired_agents {
+            if let Some(agent) = self.agents.get(name) {
+                agent.release();
+            }
+        }
+        expired_agents.len()
+    }
+
+    /// Expire handles using the configured clock.
+    pub(crate) fn expire_handles(&self) -> usize {
+        self.expire_handles_at(self.clock.now())
+    }
+
+    /// Start the periodic expiry sweep task.
+    pub(crate) fn start_expiry_task(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let server = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(EXPIRY_SWEEP_INTERVAL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                let _ = interval.tick().await;
+                let _ = server.expire_handles();
+            }
+        })
+    }
+
+    /// Start one approval request.
+    pub(crate) async fn tool_request_approval(
+        &self,
+        agent: &AgentRuntime,
+        args: &Map<String, Value>,
+    ) -> ToolResult {
+        let _ = self.expire_handles();
+        let scope = args.get("scope").and_then(Value::as_str).unwrap_or("");
+        let reason = args.get("reason").and_then(Value::as_str).unwrap_or("");
+        validate_scope(scope).map_err(|err| err.to_string())?;
+        if !agent.scope_allowed(scope) {
+            self.audit_log(
+                "request_refused",
+                Some(agent),
+                scope,
+                "",
+                "scope_not_allowed",
+            );
+            return Err("scope is not allowed for this agent".to_string());
+        }
+        let path = args.get("path").and_then(Value::as_str).unwrap_or("");
+        validate_secret_path(path).map_err(|err| err.to_string())?;
+        if !agent.path_allowed(scope, path) {
+            self.audit_log(
+                "request_refused",
+                Some(agent),
+                scope,
+                "",
+                "path_not_allowed",
+            );
+            return Err("path is not allowed for this agent".to_string());
+        }
+        if reason.len() > 256 {
+            return Err("reason is too long".to_string());
+        }
+
+        let raw_claims = args.get("claims").and_then(Value::as_object);
+        let claims = validate_claims(raw_claims, path).map_err(|err| err.to_string())?;
+
+        let now = self.clock.now();
+        if !agent.allow(now) {
+            self.audit_log("request_refused", Some(agent), scope, "", "rate_limited");
+            return Err("rate limit: try again later".to_string());
+        }
+        if !agent.reserve() {
+            self.audit_log(
+                "request_refused",
+                Some(agent),
+                scope,
+                "",
+                "concurrency_limit",
+            );
+            return Err("too many pending requests for this agent".to_string());
+        }
+
+        let enrollment = tokio::fs::read_to_string(&agent.cfg.enrollment_token_file).await;
+        let Ok(enrollment) = enrollment else {
+            agent.release();
+            return Err("read enrollment token file failed".to_string());
+        };
+        let request = ApprovalRequest {
+            agent_id: agent.cfg.name.clone(),
+            agent_token: SecretString::new(enrollment.trim().to_string()),
+            reason: reason.to_string(),
+            scope: scope.to_string(),
+            claims,
+            requested_ttl_seconds: args
+                .get("requested_ttl_seconds")
+                .and_then(Value::as_f64)
+                .filter(|value| *value > 0.0)
+                .map(|value| value as u64),
+        };
+        let start = match self.approval.request_approval(request).await {
+            Ok(start) => start,
+            Err(_) => {
+                agent.release();
+                self.audit_log("request_failed", Some(agent), scope, "", "login_error");
+                return Err("approval login failed".to_string());
+            }
+        };
+
+        let now = self.clock.now();
+        let expires = if start.expires_in_seconds == 0 {
+            FALLBACK_EXPIRES_SECONDS
+        } else {
+            start.expires_in_seconds
+        };
+        let expires_at = now + Duration::from_secs(expires) + HANDLE_COLLECT_GRACE;
+        let handle = random_handle()?;
+
+        {
+            let mut handles = lock(&self.handles);
+            if handles.len() >= MAX_HANDLES {
+                handles.retain(|_, entry| !entry.done);
+            }
+            if handles.len() >= MAX_HANDLES {
+                drop(handles);
+                agent.release();
+                return Err("proxy handle store is full".to_string());
+            }
+            handles.insert(
+                handle.clone(),
+                HandleEntry::new(
+                    agent.cfg.name.clone(),
+                    scope.to_string(),
+                    path.to_string(),
+                    start.request_id,
+                    start.poll_token,
+                    now,
+                    expires_at,
+                ),
+            );
+        }
+        self.audit_log("request", Some(agent), scope, &handle, "pending");
+        Ok(json!({"handle": handle, "status": "pending"}))
+    }
+
+    /// Poll one approval handle.
+    pub(crate) async fn tool_poll_approval(
+        &self,
+        agent: &AgentRuntime,
+        args: &Map<String, Value>,
+    ) -> ToolResult {
+        let _ = self.expire_handles();
+        let handle = args.get("handle").and_then(Value::as_str).unwrap_or("");
+        let scope = {
+            let handles = lock(&self.handles);
+            let Some(entry) = handles.get(handle) else {
+                return Err("handle not found".to_string());
+            };
+            if entry.agent != agent.cfg.name {
+                return Err("handle not found".to_string());
+            }
+            entry.scope.clone()
+        };
+
+        if !agent.allow(self.clock.now()) {
+            self.audit_log("poll_refused", Some(agent), &scope, handle, "rate_limited");
+            return Err("rate limit: try again later".to_string());
+        }
+
+        let start = {
+            let mut handles = lock(&self.handles);
+            let Some(entry) = handles.get_mut(handle) else {
+                return Err("handle not found".to_string());
+            };
+            if entry.agent != agent.cfg.name {
+                return Err("handle not found".to_string());
+            }
+            entry.start_poll()
+        };
+        let (request_id, poll_token) = match start {
+            PollStart::AlreadyDone(status) => {
+                return Ok(json!({"handle": handle, "status": status.as_str()}));
+            }
+            PollStart::InFlight => return Err("poll already in progress".to_string()),
+            PollStart::MissingToken => return Err("approval poll failed".to_string()),
+            PollStart::Started {
+                request_id,
+                poll_token,
+            } => (request_id, poll_token),
+        };
+
+        let poll_result = self.approval.poll_approval(&request_id, &poll_token).await;
+        let (outcome, release_slot) = {
+            let mut handles = lock(&self.handles);
+            let Some(entry) = handles.get_mut(handle) else {
+                return Err("handle not found".to_string());
+            };
+            entry.finish_poll();
+            match poll_result {
+                Ok(response) => {
+                    let was_done = entry.done;
+                    let status = entry.apply_poll(response);
+                    (Ok(status), !was_done && status.is_terminal())
+                }
+                Err(_) => (Err("approval poll failed".to_string()), false),
+            }
+        };
+        if release_slot {
+            agent.release();
+        }
+        match outcome {
+            Ok(status) => {
+                self.audit_log("poll", Some(agent), &scope, handle, status.as_str());
+                Ok(json!({"handle": handle, "status": status.as_str()}))
+            }
+            Err(message) => Err(message),
+        }
+    }
+
+    /// Read one approved secret path.
+    pub(crate) async fn tool_read_secret(
+        &self,
+        agent: &AgentRuntime,
+        args: &Map<String, Value>,
+    ) -> ToolResult {
+        let _ = self.expire_handles();
+        let handle = args.get("handle").and_then(Value::as_str).unwrap_or("");
+        let path = args.get("path").and_then(Value::as_str).unwrap_or("");
+        validate_secret_path(path).map_err(|err| err.to_string())?;
+
+        let (scope, approved_path) = {
+            let handles = lock(&self.handles);
+            let Some(entry) = handles.get(handle) else {
+                return Err("handle not found".to_string());
+            };
+            if entry.agent != agent.cfg.name {
+                return Err("handle not found".to_string());
+            }
+            (entry.scope.clone(), entry.path.clone())
+        };
+
+        if !agent.allow(self.clock.now()) {
+            self.audit_log(
+                "read_secret_refused",
+                Some(agent),
+                &scope,
+                handle,
+                "rate_limited",
+            );
+            return Err("rate limit: try again later".to_string());
+        }
+        if path != approved_path {
+            self.audit_log(
+                "read_secret_refused",
+                Some(agent),
+                &scope,
+                handle,
+                "path_not_approved",
+            );
+            return Err(CoreError::PathMismatch.to_string());
+        }
+        if !agent.path_allowed(&scope, path) {
+            self.audit_log(
+                "read_secret_refused",
+                Some(agent),
+                &scope,
+                handle,
+                "path_not_allowed",
+            );
+            return Err(CoreError::PathNotAllowed.to_string());
+        }
+
+        let token = {
+            let handles = lock(&self.handles);
+            let Some(entry) = handles.get(handle) else {
+                return Err("handle not found".to_string());
+            };
+            if entry.status != HandleStatus::Approved {
+                return Err("handle is not approved".to_string());
+            }
+            let Some(token) = entry.token.clone() else {
+                return Err("handle is not approved".to_string());
+            };
+            token
+        };
+
+        match self.secrets.read_secret(&token, path).await {
+            Ok(data) => {
+                self.audit_log("read_secret", Some(agent), &scope, handle, "ok");
+                Ok(json!({"data": data}))
+            }
+            Err(_) => {
+                self.audit_log("read_secret", Some(agent), &scope, handle, "error");
+                Err("read secret failed".to_string())
+            }
+        }
+    }
+}
+
+fn random_handle() -> Result<String, String> {
+    let mut rng = OsRng;
+    let mut raw = [0u8; 16];
+    rng.fill_bytes(&mut raw);
+    Ok(hex::encode(raw))
+}

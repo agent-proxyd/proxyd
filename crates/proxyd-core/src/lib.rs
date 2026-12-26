@@ -1,0 +1,25 @@
+//! Shared provider-neutral types and state for proxyd.
+
+#![forbid(unsafe_code)]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+pub mod config;
+pub mod error;
+pub mod handle;
+pub mod minion;
+pub mod provider;
+pub mod secret;
+pub mod validation;
+
+pub use config::{AgentConfig, Config, MinionConfig, MinionType};
+pub use error::CoreError;
+pub use handle::{HandleEntry, HandleStatus, PollStart};
+pub use minion::{minion_job_spec, MinionRequest, KNOWN_MINION_TYPES};
+pub use provider::{
+    ApprovalProvider, ApprovalRequest, ApprovalStart, PollResponse, ProviderError, SecretReader,
+};
+pub use secret::SecretString;
+pub use validation::{
+    is_valid_scope, path_denied, path_under_prefix, validate_allowed_read_path, validate_claims,
+    validate_scope, validate_secret_path, DENIED_PATH_ROOTS,
+};
