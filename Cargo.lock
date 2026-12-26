@@ -912,6 +912,7 @@ dependencies = [
  "proxyd-core",
  "proxyd-provider-openbao",
  "rand 0.8.8",
+ "reqwest",
  "rustix",
  "rustls",
  "rustls-pemfile",

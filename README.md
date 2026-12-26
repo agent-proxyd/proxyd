@@ -57,6 +57,12 @@ Check the master without the OpenBao provider:
 nix develop --command cargo check -p proxyd-cmd --no-default-features
 ```
 
+Run the live process MCP test:
+
+```fish
+nix develop --command cargo test -p proxyd-cmd --test live_mcp
+```
+
 Build the binary and OCI image:
 
 ```fish

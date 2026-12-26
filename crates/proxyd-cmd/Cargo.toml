@@ -39,5 +39,6 @@ tower-http.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+reqwest.workspace = true
 tempfile.workspace = true
 tower = { version = "0.5", features = ["util"] }
