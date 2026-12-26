@@ -122,6 +122,17 @@ The OpenBao adapter requires HTTPS, or loopback HTTP, unless `allow_http` is tru
 Build without the `openbao` feature to remove the OpenBao dependency.
 Tests inject in-process fake providers.
 
+## Logs
+
+`proxyd-cmd` writes each log line as one JSON object to stderr.
+Each line has `time`, `level`, `service`, and `event` fields.
+Audit events add `agent`, `scope`, `handle`, and `status` fields.
+Startup and fatal events add a `message` field.
+`proxyd-auditor` writes each request record as one JSON object to stdout.
+It writes startup and fatal messages to stderr.
+A log collector can ship both streams to Loki.
+Use `service` to tell the two services apart.
+
 ## Image
 
 Build the OCI image from the flake.

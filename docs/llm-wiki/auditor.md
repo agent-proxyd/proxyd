@@ -25,6 +25,13 @@ Each request adds one sanitized JSON record.
 The service keeps the last 256 records for `GET /requests`.
 With stdout logging enabled, each record is also printed as one JSON line.
 
+Each record has `time`, `level`, `service`, and `event` fields.
+`service` is `proxyd-auditor`.
+Startup and fatal messages are JSON lines on stderr.
+They also have `time`, `level`, `service`, `event`, and `message` fields.
+The log collector can ship both streams to Loki.
+Loki queries can filter on `namespace`, `container`, and `service_name`.
+
 The records hold request kind, method, agent name, scope, and validation flags.
 They hold claim keys, not claim values.
 They hold the reason byte count, not the reason text.

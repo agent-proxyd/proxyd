@@ -6,6 +6,7 @@
 pub mod audit;
 pub mod config;
 pub mod error;
+pub mod logging;
 pub mod mcp;
 pub mod providers;
 pub mod serve;
@@ -32,8 +33,20 @@ pub async fn run(config_path: &Path, stdio_agent: Option<&str>) -> AppResult<()>
         let Some(agent) = server.agent(name) else {
             return Err(AppError::Message("unknown stdio agent".to_string()));
         };
+        logging::log_event(
+            "info",
+            "starting",
+            "proxyd-cmd is starting",
+            &[("mode", "stdio")],
+        );
         return server.serve_stdio(agent).await;
     }
+    logging::log_event(
+        "info",
+        "starting",
+        "proxyd-cmd is starting",
+        &[("mode", "http")],
+    );
     let app = router(Arc::clone(&server));
     serve::serve(&cfg, app).await
 }

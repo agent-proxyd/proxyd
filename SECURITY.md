@@ -45,6 +45,8 @@ The agent never sees an enrollment token, grant, or credential.
 ## Audit logs
 
 The master writes JSON audit lines for auth, request, poll, and read events.
+Each audit line has `time`, `level`, `service`, and `event` fields.
+Startup and fatal messages are JSON lines with a `message` field.
 Audit lines never write a token, credential, reason, or claim value.
 Claim keys only.
 

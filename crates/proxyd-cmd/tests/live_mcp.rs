@@ -118,6 +118,14 @@ fn assert_audit(stderr: &str, reason: &str) {
         .filter(|line| !line.trim().is_empty())
         .map(|line| serde_json::from_str(line).unwrap_or_else(|_| panic!("bad audit line: {line}")))
         .collect();
+    for line in &lines {
+        assert_eq!(line["service"], "proxyd-cmd", "missing service: {line}");
+        assert!(line["time"].as_str().is_some_and(|time| !time.is_empty()));
+        assert!(
+            matches!(line["level"].as_str(), Some("info" | "warn" | "error")),
+            "bad level: {line}"
+        );
+    }
     assert!(
         lines.iter().any(|event| {
             event["event"] == "request"
@@ -299,6 +307,10 @@ async fn stdio_mcp_process_captures_requests() {
     stderr.read_to_string(&mut stderr_text).await.unwrap();
     assert_auditor_log(&auditor, REASON);
     assert_audit(&stderr_text, REASON);
+    assert!(stderr_text
+        .lines()
+        .any(|line| serde_json::from_str::<Value>(line)
+            .is_ok_and(|value| value["event"] == "starting")));
     show_captured(&auditor, &stderr_text);
 }
 
@@ -413,5 +425,9 @@ async fn http_mcp_process_captures_requests() {
     stderr.read_to_string(&mut stderr_text).await.unwrap();
     assert_auditor_log(&auditor, REASON);
     assert_audit(&stderr_text, REASON);
+    assert!(stderr_text
+        .lines()
+        .any(|line| serde_json::from_str::<Value>(line)
+            .is_ok_and(|value| value["event"] == "listening")));
     show_captured(&auditor, &stderr_text);
 }

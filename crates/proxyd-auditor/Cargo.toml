@@ -22,4 +22,5 @@ clap.workspace = true
 proxyd-core = { path = "../proxyd-core" }
 serde.workspace = true
 serde_json.workspace = true
+time.workspace = true
 tokio.workspace = true
