@@ -77,11 +77,13 @@
             contents = [
               proxyd-cmd
               pkgs.cacert
+              pkgs.curl
             ];
             config = {
               Entrypoint = [ "/bin/proxyd-cmd" ];
               ExposedPorts = {
                 "8471/tcp" = { };
+                "9091/tcp" = { };
               };
               User = "65534:65534";
             };
@@ -93,11 +95,13 @@
             contents = [
               proxyd-auditor
               pkgs.cacert
+              pkgs.curl
             ];
             config = {
               Entrypoint = [ "/bin/proxyd-auditor" ];
               ExposedPorts = {
                 "8080/tcp" = { };
+                "9091/tcp" = { };
               };
               User = "65534:65534";
             };
