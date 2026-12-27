@@ -124,6 +124,7 @@ The agent gets only the handle and the bounded result.
 | `crates/proxyd-cmd/src/logging.rs` | JSON service log lines. |
 | `crates/proxyd-cmd/src/metrics.rs` | Prometheus metrics and private router. |
 | `crates/proxyd-provider-openbao/src/lib.rs` | OpenBao settings, login, poll, and credential resolve client. |
+| `tests/acceptance/blocked-actions.sh` | Manual live suite for blocked and passing actions. |
 | `deploy/k3s/proxyd-cmd.yaml` | Example Deployment, Service, NetworkPolicy. |
 | `deploy/k3s/minion/` | Example RBAC, NetworkPolicy, Job template. |
 
