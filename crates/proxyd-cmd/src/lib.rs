@@ -14,6 +14,7 @@ mod metrics;
 pub mod providers;
 pub mod serve;
 pub mod server;
+mod ssh;
 
 #[cfg(test)]
 mod tests;

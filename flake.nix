@@ -35,7 +35,10 @@
             cargoLock.lockFile = ./Cargo.lock;
             cargoBuildFlags = [ "--package" "proxyd-cmd" ];
             cargoTestFlags = [ "--workspace" ];
-            nativeCheckInputs = [ pkgs.curl ];
+            nativeCheckInputs = [
+              pkgs.curl
+              pkgs.openssh
+            ];
             meta = with pkgs.lib; {
               description = "Approval-gated command proxy daemon";
               homepage = "https://github.com/agent-proxyd/proxyd";
@@ -64,6 +67,7 @@
             src = ./.;
             cargoLock.lockFile = ./Cargo.lock;
             cargoBuildFlags = [ "--package" "proxyd-auditor" ];
+            nativeCheckInputs = [ pkgs.openssh ];
             meta = with pkgs.lib; {
               description = "Logging OpenBao test provider for proxyd";
               homepage = "https://github.com/agent-proxyd/proxyd";
@@ -79,6 +83,7 @@
               proxyd-cmd
               pkgs.cacert
               pkgs.curl
+              pkgs.openssh
             ];
             config = {
               Entrypoint = [ "/bin/proxyd-cmd" ];
@@ -97,6 +102,7 @@
               proxyd-auditor
               pkgs.cacert
               pkgs.curl
+              pkgs.openssh
             ];
             config = {
               Entrypoint = [ "/bin/proxyd-auditor" ];

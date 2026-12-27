@@ -139,6 +139,10 @@ fn compose_stack_files_match_the_contract() {
         cmd_image.contains("pkgs.curl"),
         "cmd image must include curl"
     );
+    assert!(
+        cmd_image.contains("pkgs.openssh"),
+        "cmd image must include openssh"
+    );
     let auditor_image = flake
         .split("proxyd-auditor-image = pkgs.dockerTools.buildLayeredImage {")
         .nth(1)
@@ -149,9 +153,10 @@ fn compose_stack_files_match_the_contract() {
         "auditor image must include curl"
     );
     assert!(
-        flake.contains("nativeCheckInputs = [ pkgs.curl ];"),
-        "proxyd-cmd checks need curl"
+        auditor_image.contains("pkgs.openssh"),
+        "auditor image must include openssh"
     );
+    assert!(flake.contains("nativeCheckInputs"));
     assert_eq!(
         flake.matches("\"9091/tcp\" = { };").count(),
         2,

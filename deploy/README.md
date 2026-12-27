@@ -36,10 +36,11 @@ OpenBao also stays on the mesh only.
   It returns secret data only.
 - `execute` runs one typed command for an approved handle.
   Give only the approved handle.
-  The approved `url` claim holds the command target.
   The scope must map to one executor in `executors`.
-  The URL must match an allowed authority.
-  The master runs curl without a shell.
+  A `curl` scope uses the approved `url` claim.
+  An `ssh` scope uses the approved `host`, `user`, and `command` claims.
+  The URL or target must match an allowed authority.
+  The master runs curl or ssh without a local shell.
   Redirects are blocked.
   One handle allows one execution.
   It returns bounded metadata and output.
@@ -242,10 +243,10 @@ Use `--stdio-agent bot-1` for a local MCP client.
 Local process access is the gate in stdio mode.
 
 The `executors` section maps one scope to one typed executor.
-The only executor kind is `curl`.
+The executor kinds are `curl` and `ssh`.
 Set `allowed_hosts` to the allowed authorities.
 An authority is a host name or `host:port`.
-The URL must be in the approved `url` claim.
+For `curl`, the URL must be in the approved `url` claim.
 HTTPS is the default.
 The master refuses a missing authority, a wrong host, a wrong port, or a non-HTTPS URL.
 Set `allow_http` true to accept plain HTTP for an allowed authority.
@@ -261,7 +262,40 @@ The master adds HTTP to the curl protocol list only when `allow_http` is true.
 }
 ```
 
-The executor blocks redirects and never uses a shell.
+The curl executor blocks redirects and never uses a shell.
+
+The `ssh` executor runs one remote command for an approved handle.
+Set `allowed_hosts` to allowed `host` or `host:port` targets.
+Set `allowed_users` to allowed SSH users.
+Set `known_hosts_file` to an absolute trusted known-hosts file.
+Set `credential_path` to the credential-provider path for the SSH key.
+The request claims hold `host`, `user`, and `command`.
+The host must match `allowed_hosts`.
+The user must match `allowed_users`.
+The command is passed as one argument to `ssh`.
+The master uses fixed non-interactive options.
+Host key checking is strict.
+Password authentication, agent forwarding, port forwarding, and local commands are off.
+The master resolves the private key from the bound tier credential provider.
+The credential value holds `data.private_key`.
+The master writes the key to a private temporary file and deletes it after the command.
+The agent allowed paths must not cover `credential_path`.
+The SSH executor reads stdout and stderr as streams of unknown size.
+It keeps output up to `max_stdout_bytes` and `max_stderr_bytes`.
+It drains excess output and sets `stdout_truncated` or `stderr_truncated`.
+
+```json
+"ssh": {
+  "kind": "ssh",
+  "allowed_hosts": ["10.26.15.3:2222"],
+  "allowed_users": ["brentano"],
+  "known_hosts_file": "/etc/proxyd-cmd/known_hosts",
+  "credential_path": "secret/ssh/proxyd",
+  "timeout_seconds": 30,
+  "max_stdout_bytes": 16384,
+  "max_stderr_bytes": 4096
+}
+```
 The executor passes the image CA bundle to curl.
 The timeout defaults to 15 seconds.
 The stdout limit defaults to 16 KiB.

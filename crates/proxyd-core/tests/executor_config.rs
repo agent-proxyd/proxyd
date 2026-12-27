@@ -64,6 +64,31 @@ fn config_parses_plain_http_executor_with_port() {
 }
 
 #[test]
+fn config_parses_ssh_executor() {
+    let raw = r#"{
+        "executors": {
+            "ssh": {
+                "kind": "ssh",
+                "allowed_hosts": ["10.26.15.3:2222"],
+                "allowed_users": ["brentano"],
+                "known_hosts_file": "/etc/proxyd-cmd/known_hosts",
+                "credential_path": "secret/ssh/proxyd",
+                "timeout_seconds": 30,
+                "max_stdout_bytes": 16384,
+                "max_stderr_bytes": 4096
+            }
+        }
+    }"#;
+    let cfg: Config = serde_json::from_str(raw).unwrap();
+    let executor = cfg.executors.get("ssh").unwrap();
+    assert_eq!(executor.kind, "ssh");
+    assert_eq!(executor.allowed_hosts, ["10.26.15.3:2222"]);
+    assert_eq!(executor.allowed_users, ["brentano"]);
+    assert_eq!(executor.known_hosts_file, "/etc/proxyd-cmd/known_hosts");
+    assert_eq!(executor.credential_path, "secret/ssh/proxyd");
+}
+
+#[test]
 fn config_rejects_unknown_executor_field() {
     let raw = r#"{
         "executors": {
