@@ -90,7 +90,11 @@ The master runs approved typed curl requests in its process.
 Each execute call needs one approved handle for the same agent.
 The target URL comes from the approved `url` claim.
 The agent cannot change the target after approval.
-The URL must use HTTPS and match a configured host.
+The URL must match a configured authority.
+An authority is a host name or `host:port`.
+HTTPS is the default.
+Plain HTTP needs `allow_http` true on the executor and a matching `host:port` authority.
+Use plain HTTP only on a private mesh.
 Curl runs without a shell and blocks redirects.
 The command has bounded time and bounded stdout and stderr.
 The handle allows one execution.
@@ -112,6 +116,7 @@ It names secret files instead.
 Secret files have ownership and mode checks.
 The config file, its parent directory, and trusted files have ownership checks.
 Provider adapters validate their own settings and trusted files.
+Executor `allow_http` is false by default and permits plain HTTP only on allowed authorities.
 The listener needs TLS or mTLS when the path needs it.
 Plain HTTP needs a loopback listener or `allow_plain_http`.
 A non-loopback plain listener needs a mesh-only network and a network policy.

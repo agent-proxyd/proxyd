@@ -674,7 +674,7 @@ impl Server {
             );
             return Err("url is not allowed".to_string());
         };
-        if validate_curl_url(&url, &config.allowed_hosts).is_err() {
+        if validate_curl_url(&url, &config.allowed_hosts, config.allow_http).is_err() {
             self.audit_log(
                 "execute_refused",
                 Some(agent),

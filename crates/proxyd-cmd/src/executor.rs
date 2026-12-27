@@ -42,11 +42,16 @@ pub(crate) struct CurlExecutor;
 #[async_trait]
 impl CommandExecutor for CurlExecutor {
     async fn execute(&self, config: &ExecutorConfig, request: &ExecuteRequest) -> MinionResult {
-        if validate_curl_url(&request.url, &config.allowed_hosts).is_err() {
+        if validate_curl_url(&request.url, &config.allowed_hosts, config.allow_http).is_err() {
             return MinionResult::rejected(&request.request_id, "url is not allowed");
         }
         let timeout_seconds = config.effective_timeout_seconds();
-        let argv = curl_argv(&request.url, timeout_seconds, ca_bundle_path());
+        let argv = curl_argv(
+            &request.url,
+            timeout_seconds,
+            config.allow_http,
+            ca_bundle_path(),
+        );
         let mut env = std::collections::BTreeMap::new();
         let path = std::env::var("PATH").unwrap_or_else(|_| DEFAULT_PATH.to_string());
         if path.len() <= 4096 {
@@ -73,8 +78,12 @@ impl CommandExecutor for CurlExecutor {
     }
 }
 
-/// Validate one approved URL and its allowed host list.
-pub(crate) fn validate_curl_url(url: &str, allowed_hosts: &[String]) -> Result<(), &'static str> {
+/// Validate one approved URL and its allowed authority list.
+pub(crate) fn validate_curl_url(
+    url: &str,
+    allowed_hosts: &[String],
+    allow_http: bool,
+) -> Result<(), &'static str> {
     if url.is_empty()
         || url.len() > 2048
         || url
@@ -83,13 +92,19 @@ pub(crate) fn validate_curl_url(url: &str, allowed_hosts: &[String]) -> Result<(
     {
         return Err("url is not allowed");
     }
-    let Some(rest) = url.strip_prefix("https://") else {
+    let (scheme, rest) = if let Some(rest) = url.strip_prefix("https://") {
+        ("https", rest)
+    } else if let Some(rest) = url.strip_prefix("http://") {
+        ("http", rest)
+    } else {
         return Err("url is not allowed");
     };
+    if scheme == "http" && !allow_http {
+        return Err("url is not allowed");
+    }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty()
         || authority.contains('@')
-        || authority.contains(':')
         || authority.contains('[')
         || authority.contains(']')
     {
@@ -111,8 +126,14 @@ fn ca_bundle_path() -> Option<&'static str> {
         .find(|path| std::path::Path::new(path).is_file())
 }
 
-fn curl_argv(url: &str, timeout_seconds: u64, ca_bundle: Option<&str>) -> Vec<String> {
+fn curl_argv(
+    url: &str,
+    timeout_seconds: u64,
+    allow_http: bool,
+    ca_bundle: Option<&str>,
+) -> Vec<String> {
     let connect_timeout = timeout_seconds.min(5);
+    let protocols = if allow_http { "=https,http" } else { "=https" };
     let mut argv = vec![
         "curl".to_string(),
         "-fsS".to_string(),
@@ -120,9 +141,9 @@ fn curl_argv(url: &str, timeout_seconds: u64, ca_bundle: Option<&str>) -> Vec<St
         "--max-redirs".to_string(),
         "0".to_string(),
         "--proto".to_string(),
-        "=https".to_string(),
+        protocols.to_string(),
         "--proto-redir".to_string(),
-        "=https".to_string(),
+        protocols.to_string(),
     ];
     if let Some(ca_bundle) = ca_bundle {
         argv.push("--cacert".to_string());
@@ -295,12 +316,14 @@ mod tests {
         let argv = curl_argv(
             "https://wttr.in/London?format=3",
             15,
+            false,
             Some("/etc/ssl/certs/ca-bundle.crt"),
         );
         assert_eq!(argv[0], "curl");
         assert!(argv.contains(&"--globoff".to_string()));
         assert!(argv.contains(&"--max-redirs".to_string()));
         assert!(argv.contains(&"=https".to_string()));
+        assert!(!argv.contains(&"=https,http".to_string()));
         assert!(argv
             .windows(2)
             .any(|pair| { pair == ["--cacert", "/etc/ssl/certs/ca-bundle.crt"] }));
@@ -308,5 +331,76 @@ mod tests {
             .windows(2)
             .any(|pair| pair == ["--", "https://wttr.in/London?format=3"]));
         assert!(!argv.iter().any(|arg| arg == "-c"));
+    }
+
+    #[test]
+    fn curl_argv_allows_http_only_when_configured() {
+        let argv = curl_argv(
+            "http://10.11.86.232:9090/api/v1/query?query=up",
+            15,
+            true,
+            Some("/etc/ssl/certs/ca-bundle.crt"),
+        );
+        assert!(argv.contains(&"=https,http".to_string()));
+        assert!(argv
+            .windows(2)
+            .any(|pair| pair == ["--", "http://10.11.86.232:9090/api/v1/query?query=up"]));
+        assert!(!argv.iter().any(|arg| arg == "-c"));
+    }
+
+    #[tokio::test]
+    async fn curl_executor_runs_allowed_http_only_when_enabled() {
+        use std::time::Duration;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        if std::process::Command::new("curl")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let Ok(Ok((mut stream, _))) =
+                tokio::time::timeout(Duration::from_secs(5), listener.accept()).await
+            else {
+                return;
+            };
+            let mut buffer = [0u8; 1024];
+            let _ = stream.read(&mut buffer).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+        let url = format!("http://{addr}/api/v1/query?query=up");
+        let request = ExecuteRequest {
+            request_id: "req-http".to_string(),
+            agent: "bot-a".to_string(),
+            scope: "prometheus".to_string(),
+            url: url.clone(),
+        };
+        let allowed = ExecutorConfig {
+            kind: "curl".to_string(),
+            allowed_hosts: vec![addr.to_string()],
+            allow_http: true,
+            timeout_seconds: 5,
+            max_stdout_bytes: 1024,
+            max_stderr_bytes: 1024,
+        };
+        let result = CurlExecutor.execute(&allowed, &request).await;
+        let _ = server.await;
+        assert_eq!(result.status, TaskStatus::Success);
+        assert_eq!(result.stdout, "ok");
+
+        let denied = ExecutorConfig {
+            allow_http: false,
+            ..allowed
+        };
+        let result = CurlExecutor.execute(&denied, &request).await;
+        assert_eq!(result.status, TaskStatus::Rejected);
+        assert_eq!(result.error.as_deref(), Some("url is not allowed"));
     }
 }

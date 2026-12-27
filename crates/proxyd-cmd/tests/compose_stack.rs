@@ -130,10 +130,27 @@ fn compose_stack_files_match_the_contract() {
     let flake =
         fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flake.nix"))
             .unwrap();
-    assert_eq!(
-        flake.matches("pkgs.curl").count(),
-        2,
-        "both images must include curl for health checks"
+    let cmd_image = flake
+        .split("proxyd-cmd-image = pkgs.dockerTools.buildLayeredImage {")
+        .nth(1)
+        .and_then(|rest| rest.split("proxyd-auditor-image =").next())
+        .unwrap();
+    assert!(
+        cmd_image.contains("pkgs.curl"),
+        "cmd image must include curl"
+    );
+    let auditor_image = flake
+        .split("proxyd-auditor-image = pkgs.dockerTools.buildLayeredImage {")
+        .nth(1)
+        .and_then(|rest| rest.split("devShells.default").next())
+        .unwrap();
+    assert!(
+        auditor_image.contains("pkgs.curl"),
+        "auditor image must include curl"
+    );
+    assert!(
+        flake.contains("nativeCheckInputs = [ pkgs.curl ];"),
+        "proxyd-cmd checks need curl"
     );
     assert_eq!(
         flake.matches("\"9091/tcp\" = { };").count(),

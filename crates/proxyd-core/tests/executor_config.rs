@@ -43,6 +43,27 @@ fn executor_defaults_are_bounded() {
 }
 
 #[test]
+fn config_parses_plain_http_executor_with_port() {
+    let raw = r#"{
+        "executors": {
+            "prometheus": {
+                "kind": "curl",
+                "allowed_hosts": ["10.11.86.232:9090"],
+                "allow_http": true,
+                "timeout_seconds": 10,
+                "max_stdout_bytes": 16384,
+                "max_stderr_bytes": 4096
+            }
+        }
+    }"#;
+    let cfg: Config = serde_json::from_str(raw).unwrap();
+    let executor = cfg.executors.get("prometheus").unwrap();
+    assert_eq!(executor.allowed_hosts, ["10.11.86.232:9090"]);
+    assert!(executor.allow_http);
+    assert!(!ExecutorConfig::default().allow_http);
+}
+
+#[test]
 fn config_rejects_unknown_executor_field() {
     let raw = r#"{
         "executors": {

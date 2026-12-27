@@ -293,9 +293,13 @@ pub struct ExecutorConfig {
     #[serde(default)]
     pub kind: String,
 
-    /// Allowed HTTPS host names for curl.
+    /// Allowed HTTPS or HTTP authorities (`host` or `host:port`) for curl.
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
+
+    /// Allow plain HTTP URLs for allowed authorities. Default false.
+    #[serde(default)]
+    pub allow_http: bool,
 
     /// Maximum wall-clock seconds.
     #[serde(default)]

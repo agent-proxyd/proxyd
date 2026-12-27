@@ -54,6 +54,7 @@ fn test_config(token_file: &str, notification: NotificationConfig) -> Config {
         ExecutorConfig {
             kind: "curl".to_string(),
             allowed_hosts: vec!["wttr.example".to_string()],
+            allow_http: false,
             timeout_seconds: 15,
             max_stdout_bytes: 1024,
             max_stderr_bytes: 1024,
