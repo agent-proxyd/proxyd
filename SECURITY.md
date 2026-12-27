@@ -31,8 +31,11 @@ A build without the `openbao` feature has no OpenBao dependency.
 
 ## Trust boundary
 
-Agents use one bearer credential each.
-The master maps the credential to one agent in constant time.
+Each agent uses one bearer credential or one client certificate hash.
+The master maps the bearer hash or leaf certificate DER hash to one agent in constant time.
+A certificate agent needs a TLS listener and `client_ca_file`.
+A bearer agent cannot use a client certificate hash and a certificate agent cannot use a bearer credential.
+Duplicate credential and certificate hashes fail startup.
 Identity never comes from tool arguments.
 Each agent has allowed scopes and allowed path prefixes.
 `auth`, `sys`, `identity`, and `cubbyhole` are always refused.

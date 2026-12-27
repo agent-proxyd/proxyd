@@ -14,7 +14,7 @@ The Rust workspace holds these crates:
 - `crates/proxyd-auditor`: logging OpenBao test provider that records sanitized requests.
 
 The master speaks MCP over HTTP and stdio.
-It maps one bearer credential to one enrolled agent.
+It maps one bearer credential or client certificate hash to one enrolled agent.
 The MCP tools are `request_approval`, `poll_approval`, `read_secret`, and `execute`.
 The alpha `execute` tool runs one configured typed curl or ssh request for an approved handle.
 A curl URL comes from the approved `url` claim and must match an allowed authority.

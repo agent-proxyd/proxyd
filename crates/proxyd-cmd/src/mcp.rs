@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Extension, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
+use axum_server::tls::TlsInfo;
 use serde_json::{json, Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tower_http::timeout::TimeoutLayer;
@@ -36,13 +37,25 @@ async fn healthz() -> &'static str {
     "ok\n"
 }
 
-async fn mcp_post(State(server): State<Arc<Server>>, headers: HeaderMap, body: Bytes) -> Response {
+async fn mcp_post(
+    State(server): State<Arc<Server>>,
+    tls_info: Option<Extension<Arc<TlsInfo>>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let credential = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or("");
-    let Some(agent) = server.authenticate(credential) else {
+    let cert_agent = tls_info.as_ref().and_then(|extension| {
+        extension
+            .0
+            .peer_certificates
+            .first()
+            .and_then(|der| server.authenticate_certificate(der))
+    });
+    let Some(agent) = cert_agent.or_else(|| server.authenticate(credential)) else {
         server.record_auth_refused();
         server.audit_log("auth_refused", None, "", "", "unauthorized");
         return StatusCode::UNAUTHORIZED.into_response();

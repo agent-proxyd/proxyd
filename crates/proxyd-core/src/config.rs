@@ -126,6 +126,10 @@ pub struct AgentConfig {
     #[serde(default)]
     pub credential_file: String,
 
+    /// Hex SHA-256 of the DER client certificate for mTLS authentication.
+    #[serde(default)]
+    pub client_cert_sha256: String,
+
     /// File holding the OpenBao enrollment token.
     #[serde(default)]
     pub enrollment_token_file: String,

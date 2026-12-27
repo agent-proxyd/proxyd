@@ -512,6 +512,33 @@ pub fn validate_agents(cfg: &Config) -> AppResult<()> {
                 agent.name
             ))
         })?;
+        let has_bearer = !agent.credential_sha256.is_empty() || !agent.credential_file.is_empty();
+        let has_cert = !agent.client_cert_sha256.is_empty();
+        if has_bearer == has_cert {
+            return Err(AppError::Message(format!(
+                "agent {:?} needs either a bearer credential or client_cert_sha256",
+                agent.name
+            )));
+        }
+        if has_cert {
+            if agent.client_cert_sha256.len() != 64
+                || !agent
+                    .client_cert_sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(AppError::Message(format!(
+                    "agent {:?} client_cert_sha256 is not hex SHA-256",
+                    agent.name
+                )));
+            }
+            if cfg.client_ca_file.is_empty() {
+                return Err(AppError::Message(format!(
+                    "agent {:?} client_cert_sha256 needs client_ca_file",
+                    agent.name
+                )));
+            }
+        }
         for (scope, paths) in &agent.allowed_paths {
             if !is_valid_scope(scope) || !agent.allowed_scopes.iter().any(|item| item == scope) {
                 return Err(AppError::Message(format!(
