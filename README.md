@@ -21,6 +21,7 @@ The current alpha code has these limits:
 - The default build includes the OpenBao provider. No non-OpenBao production provider exists yet.
 - The executor runs in the master process.
 - The master runs one configured typed curl executor for approved handles.
+- The master has a local approval provider, a review page, and NTFY/webhook notifications.
 - The minion runtime exists, but no code creates Jobs, manages a queue, or collects minion results yet.
 - The Kubernetes Job queue and output logging policy are not built yet.
 

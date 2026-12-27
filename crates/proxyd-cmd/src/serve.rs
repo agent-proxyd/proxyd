@@ -24,8 +24,13 @@ pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 #[allow(dead_code)]
 pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Serve one HTTP or HTTPS listener and one private metrics listener.
-pub(crate) async fn serve(cfg: &Config, app: Router, metrics_app: Router) -> AppResult<()> {
+/// Serve the MCP listener, the metrics listener, and the optional approval listener.
+pub(crate) async fn serve(
+    cfg: &Config,
+    app: Router,
+    metrics_app: Router,
+    approval_app: Option<Router>,
+) -> AppResult<()> {
     let listener = StdTcpListener::bind(cfg.effective_listen())?;
     let metrics_listener = StdTcpListener::bind(cfg.effective_metrics_listen())?;
     let bound = listener
@@ -36,12 +41,25 @@ pub(crate) async fn serve(cfg: &Config, app: Router, metrics_app: Router) -> App
         .local_addr()
         .map(|addr| addr.to_string())
         .unwrap_or_else(|_| cfg.effective_metrics_listen().to_string());
-    log_event(
-        "info",
-        "listening",
-        "proxyd-cmd is listening",
-        &[("listen", &bound), ("metrics_listen", &metrics_bound)],
-    );
+    let approval_listener = match approval_app {
+        Some(approval_app) => {
+            let listener = StdTcpListener::bind(&cfg.approval.listen)?;
+            let bound = listener
+                .local_addr()
+                .map(|addr| addr.to_string())
+                .unwrap_or_else(|_| cfg.approval.listen.clone());
+            Some((listener, approval_app, bound))
+        }
+        None => None,
+    };
+    let mut fields = vec![
+        ("listen", bound.as_str()),
+        ("metrics_listen", metrics_bound.as_str()),
+    ];
+    if let Some((_, _, approval_bound)) = &approval_listener {
+        fields.push(("approval_listen", approval_bound.as_str()));
+    }
+    log_event("info", "listening", "proxyd-cmd is listening", &fields);
     metrics_listener.set_nonblocking(true)?;
     let metrics_listener = tokio::net::TcpListener::from_std(metrics_listener)?;
     let metrics_fut = async move {
@@ -49,26 +67,34 @@ pub(crate) async fn serve(cfg: &Config, app: Router, metrics_app: Router) -> App
             .await
             .map_err(AppError::from)
     };
-    if !cfg.tls_cert_file.is_empty() {
-        let tls = tls_config(cfg)?;
-        let server = axum_server::from_tcp_rustls(listener, tls)?
-            .first_request_timeout(Some(READ_HEADER_TIMEOUT));
-        let mcp_fut = async move {
-            server
-                .serve(app.into_make_service())
-                .await
-                .map_err(AppError::from)
-        };
-        tokio::try_join!(mcp_fut, metrics_fut)?;
+    let approval_fut = match approval_listener {
+        Some((listener, approval_app, _)) => {
+            listener.set_nonblocking(true)?;
+            let listener = tokio::net::TcpListener::from_std(listener)?;
+            Some(async move {
+                axum::serve(listener, approval_app)
+                    .await
+                    .map_err(AppError::from)
+            })
+        }
+        None => None,
+    };
+    let mcp_fut = async {
+        if !cfg.tls_cert_file.is_empty() {
+            let tls = tls_config(cfg)?;
+            let server = axum_server::from_tcp_rustls(listener, tls)?
+                .first_request_timeout(Some(READ_HEADER_TIMEOUT));
+            server.serve(app.into_make_service()).await?;
+        } else {
+            let server =
+                axum_server::from_tcp(listener)?.first_request_timeout(Some(READ_HEADER_TIMEOUT));
+            server.serve(app.into_make_service()).await?;
+        }
+        Ok::<(), AppError>(())
+    };
+    if let Some(approval_fut) = approval_fut {
+        tokio::try_join!(mcp_fut, metrics_fut, approval_fut)?;
     } else {
-        let server =
-            axum_server::from_tcp(listener)?.first_request_timeout(Some(READ_HEADER_TIMEOUT));
-        let mcp_fut = async move {
-            server
-                .serve(app.into_make_service())
-                .await
-                .map_err(AppError::from)
-        };
         tokio::try_join!(mcp_fut, metrics_fut)?;
     }
     Ok(())

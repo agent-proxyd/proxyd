@@ -25,6 +25,7 @@ hex.workspace = true
 proxyd-core = { path = "../proxyd-core" }
 proxyd-provider-openbao = { path = "../proxyd-provider-openbao", optional = true }
 rand.workspace = true
+reqwest.workspace = true
 rustix.workspace = true
 rustls.workspace = true
 rustls-pemfile.workspace = true
@@ -40,6 +41,5 @@ zeroize.workspace = true
 
 [dev-dependencies]
 proxyd-auditor = { path = "../proxyd-auditor" }
-reqwest.workspace = true
 tempfile.workspace = true
 tower = { version = "0.5", features = ["util"] }
