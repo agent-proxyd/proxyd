@@ -4,8 +4,8 @@ use std::net::IpAddr;
 use std::path::Path;
 
 use proxyd_core::{
-    is_valid_scope, validate_allowed_read_path, validate_label_value, Config, ExecutorConfig,
-    MAX_OUTPUT_BYTES_LIMIT, MAX_TIMEOUT_SECONDS,
+    is_valid_label_value, is_valid_scope, validate_allowed_read_path, validate_label_value,
+    ApprovalTierConfig, Config, ExecutorConfig, MAX_OUTPUT_BYTES_LIMIT, MAX_TIMEOUT_SECONDS,
 };
 
 use crate::error::{AppError, AppResult};
@@ -90,16 +90,120 @@ pub fn load_config(path: &Path) -> AppResult<Config> {
     Ok(cfg)
 }
 
+const MAX_TIER_PURPOSE_BYTES: usize = 256;
+
+/// Validate the named approval tiers and the agent tier selection.
+pub(crate) fn validate_tiers(cfg: &Config) -> AppResult<()> {
+    if cfg.tiers.is_empty() {
+        return Err(AppError::Message(
+            "config needs at least one approval tier".to_string(),
+        ));
+    }
+    for (name, tier) in &cfg.tiers {
+        if !is_valid_label_value(name) {
+            return Err(AppError::Message(format!(
+                "tier name {name:?} is not a valid label value"
+            )));
+        }
+        validate_tier_purpose(name, tier)?;
+        validate_tier_pairing(name, tier)?;
+    }
+    if cfg.default_tier != cfg.default_tier.trim() {
+        return Err(AppError::Message(
+            "default_tier must not have leading or trailing whitespace".to_string(),
+        ));
+    }
+    let default_tier = cfg.effective_default_tier();
+    if !cfg.tiers.contains_key(default_tier) {
+        return Err(AppError::Message(format!(
+            "default_tier {default_tier:?} is not a configured tier"
+        )));
+    }
+    for agent in &cfg.agents {
+        let raw = agent.approval_tier.as_str();
+        if raw.is_empty() {
+            continue;
+        }
+        if raw != raw.trim() || !cfg.tiers.contains_key(raw) {
+            return Err(AppError::Message(format!(
+                "agent {:?} approval_tier {raw:?} is not a configured tier",
+                agent.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_tier_purpose(name: &str, tier: &ApprovalTierConfig) -> AppResult<()> {
+    let purpose = tier.purpose.trim();
+    if purpose.is_empty() {
+        return Err(AppError::Message(format!("tier {name:?} needs a purpose")));
+    }
+    if purpose.len() > MAX_TIER_PURPOSE_BYTES || purpose.chars().any(char::is_control) {
+        return Err(AppError::Message(format!(
+            "tier {name:?} purpose is too long or has control characters"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_tier_pairing(name: &str, tier: &ApprovalTierConfig) -> AppResult<()> {
+    let approval = tier.approval.trim();
+    let credential = tier.credential.trim();
+    if approval.is_empty() {
+        return Err(AppError::Message(format!(
+            "tier {name:?} needs an approval provider"
+        )));
+    }
+    match approval {
+        "local" => {
+            if !credential.is_empty() {
+                return Err(AppError::Message(format!(
+                    "tier {name:?} uses local approval and must not have a credential provider"
+                )));
+            }
+            if !tier.settings.is_empty() {
+                return Err(AppError::Message(format!(
+                    "tier {name:?} uses local approval and must not have provider settings"
+                )));
+            }
+        }
+        "openbao" => {
+            if credential != "openbao" {
+                return Err(AppError::Message(format!(
+                    "tier {name:?} uses openbao approval and needs the openbao credential provider"
+                )));
+            }
+            for key in tier.settings.keys() {
+                if key != "openbao" {
+                    return Err(AppError::Message(format!(
+                        "tier {name:?} has settings for unknown provider {key:?}"
+                    )));
+                }
+            }
+        }
+        other => {
+            return Err(AppError::Message(format!(
+                "tier {name:?} has unknown approval provider {other:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Validate the approval listener and notifier settings.
 pub(crate) fn validate_approval(cfg: &Config) -> AppResult<()> {
     use proxyd_core::ApprovalConfig;
     let approval: &ApprovalConfig = &cfg.approval;
-    let is_local = cfg.providers.approval.trim() == "local";
+    let uses_local = cfg
+        .tiers
+        .values()
+        .any(|tier| tier.approval.trim() == "local");
     let notify = &approval.notification;
     if approval.listen.is_empty() {
-        if is_local {
+        if uses_local {
             return Err(AppError::Message(
-                "local approval provider needs approval.listen".to_string(),
+                "local approval tiers need approval.listen".to_string(),
             ));
         }
         if !notify.primary.is_empty() {
@@ -114,6 +218,8 @@ pub(crate) fn validate_approval(cfg: &Config) -> AppResult<()> {
             "approval.timeout_seconds is too large".to_string(),
         ));
     }
+    // TODO(proxyd-approval-tls): Add approval listener TLS configuration.
+    // Plain HTTP is allowed for now, with allow_plain_http on non-loopback binds.
     if !cfg.allow_plain_http && !is_loopback_listen(&approval.listen) {
         return Err(AppError::Message(
             "plain HTTP approval listener on a non-loopback address needs allow_plain_http true"
@@ -145,11 +251,6 @@ pub(crate) fn validate_approval(cfg: &Config) -> AppResult<()> {
     if !primary.is_empty() && approval.public_url.is_empty() {
         return Err(AppError::Message(
             "approval notifications need approval.public_url".to_string(),
-        ));
-    }
-    if !primary.is_empty() && !is_local {
-        return Err(AppError::Message(
-            "approval notifications need the local approval provider".to_string(),
         ));
     }
     let uses_ntfy = primary == "ntfy" || fallback == "ntfy";

@@ -8,3 +8,4 @@ mod metrics_tests;
 mod poll_tests;
 mod provider_tests;
 mod support;
+mod tier_tests;

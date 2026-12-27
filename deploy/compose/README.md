@@ -11,7 +11,7 @@ Never put this stack on the open web.
 ## Files
 
 - `compose.yaml` defines `proxyd-cmd` and `proxyd-auditor`.
-- `config/proxyd-cmd-config.json` points `proxyd-cmd` at `http://proxyd-auditor:8080`.
+- `config/proxyd-cmd-config.json` defines a `remote` approval tier that points `proxyd-cmd` at `http://proxyd-auditor:8080`.
 - `config/bot-compose.token` is a fake test enrollment token.
 - `smoke.sh` runs the `request_approval`, `poll_approval`, and `read_secret` flow.
 
@@ -19,6 +19,8 @@ The committed test credential is `proxyd-compose-test-token`.
 It is a fake value for this test stack only.
 The fake enrollment token is not a real secret.
 The test config also has a `weather` scope for one approved curl call to `wttr.in`.
+The test agent uses the `remote` tier because the fake auditor supplies a test secret.
+The local tier needs no OpenBao provider and has no credential provider.
 
 ## Build and load images
 

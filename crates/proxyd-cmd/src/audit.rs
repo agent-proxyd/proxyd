@@ -41,12 +41,21 @@ impl AuditLogger {
     }
 
     /// Write one audit event.
-    pub fn log(&self, event: &str, agent: &str, scope: &str, handle: &str, status: &str) {
+    pub fn log(
+        &self,
+        event: &str,
+        tier: &str,
+        agent: &str,
+        scope: &str,
+        handle: &str,
+        status: &str,
+    ) {
         let value = json!({
             "time": now_rfc3339(),
             "level": audit_level(status),
             "service": SERVICE,
             "event": event,
+            "tier": tier,
             "agent": agent,
             "scope": scope,
             "handle": handle,

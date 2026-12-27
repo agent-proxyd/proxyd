@@ -11,7 +11,7 @@ use axum::http::{header, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use proxyd_core::{AgentConfig, Config, ProvidersConfig};
+use proxyd_core::{AgentConfig, ApprovalTierConfig, Config};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -237,8 +237,9 @@ pub(crate) fn write_token(dir: &TempDir, name: &str, content: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
-pub(crate) fn openbao_providers(bao_url: &str) -> ProvidersConfig {
-    ProvidersConfig {
+pub(crate) fn openbao_tier(bao_url: &str) -> ApprovalTierConfig {
+    ApprovalTierConfig {
+        purpose: "External policy approval for secrets".to_string(),
         approval: "openbao".to_string(),
         credential: "openbao".to_string(),
         settings: BTreeMap::from([(
@@ -252,6 +253,10 @@ pub(crate) fn openbao_providers(bao_url: &str) -> ProvidersConfig {
     }
 }
 
+pub(crate) fn openbao_tiers(bao_url: &str) -> BTreeMap<String, ApprovalTierConfig> {
+    BTreeMap::from([("remote".to_string(), openbao_tier(bao_url))])
+}
+
 pub(crate) fn base_config(bao_url: &str, token_a: &str, token_b: &str) -> Config {
     let mut paths_a = BTreeMap::new();
     paths_a.insert("read".to_string(), vec!["secret/data/app".to_string()]);
@@ -260,7 +265,8 @@ pub(crate) fn base_config(bao_url: &str, token_a: &str, token_b: &str) -> Config
     Config {
         listen: String::new(),
         metrics_listen: String::new(),
-        providers: openbao_providers(bao_url),
+        tiers: openbao_tiers(bao_url),
+        default_tier: "remote".to_string(),
         tls_cert_file: String::new(),
         tls_key_file: String::new(),
         client_ca_file: String::new(),
@@ -271,6 +277,7 @@ pub(crate) fn base_config(bao_url: &str, token_a: &str, token_b: &str) -> Config
                 credential_sha256: hash_hex("cred-a"),
                 credential_file: String::new(),
                 enrollment_token_file: token_a.to_string(),
+                approval_tier: "remote".to_string(),
                 allowed_scopes: vec!["read".to_string()],
                 allowed_paths: paths_a,
                 max_concurrent: 2,
@@ -281,6 +288,7 @@ pub(crate) fn base_config(bao_url: &str, token_a: &str, token_b: &str) -> Config
                 credential_sha256: hash_hex("cred-b"),
                 credential_file: String::new(),
                 enrollment_token_file: token_b.to_string(),
+                approval_tier: "remote".to_string(),
                 allowed_scopes: vec!["deploy".to_string()],
                 allowed_paths: paths_b,
                 max_concurrent: 2,

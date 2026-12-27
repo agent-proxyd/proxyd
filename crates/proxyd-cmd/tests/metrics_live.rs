@@ -41,14 +41,18 @@ fn write_config(dir: &Path, bao_url: &str, listen: &str, metrics_listen: &str) -
     let cfg = json!({
         "listen": listen,
         "metrics_listen": metrics_listen,
-        "providers": {
-            "approval": "openbao",
-            "credential": "openbao",
-            "settings": {
-                "openbao": {
-                    "bao_addr": bao_url,
-                    "mount": "auth/approval",
-                    "ca_cert_file": ""
+        "default_tier": "remote",
+        "tiers": {
+            "remote": {
+                "purpose": "External policy approval for secrets",
+                "approval": "openbao",
+                "credential": "openbao",
+                "settings": {
+                    "openbao": {
+                        "bao_addr": bao_url,
+                        "mount": "auth/approval",
+                        "ca_cert_file": ""
+                    }
                 }
             }
         },

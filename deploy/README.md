@@ -8,9 +8,10 @@ MCP is the Model Context Protocol.
 It is a separate process. It is not an OpenBao plugin.
 Agents call tools over MCP.
 The master requests human approval through an approval provider.
-The OpenBao plugin is the first optional provider adapter.
+The OpenBao plugin is the first optional remote provider adapter.
 The default alpha build includes the OpenBao adapter.
-The config selects one approval provider and one credential provider.
+The config defines named approval tiers.
+The master selects one tier for each agent.
 The master spends the approved grant itself.
 The agent never sees an enrollment token, grant, or credential.
 
@@ -79,17 +80,30 @@ Hash one credential with `sha256sum` before use.
 {
   "listen": "0.0.0.0:8471",
   "metrics_listen": "127.0.0.1:9091",
-  "providers": {
-    "approval": "openbao",
-    "credential": "openbao",
-    "settings": {
-      "openbao": {
-        "bao_addr": "https://bao.mesh.example:8200",
-        "mount": "auth/approval",
-        "ca_cert_file": "/run/secrets/proxyd-cmd/ca.pem",
-        "allow_http": false
+  "default_tier": "local",
+  "tiers": {
+    "local": {
+      "purpose": "Proxy-owned approval for low-risk actions",
+      "approval": "local"
+    },
+    "remote": {
+      "purpose": "External policy approval for secrets",
+      "approval": "openbao",
+      "credential": "openbao",
+      "settings": {
+        "openbao": {
+          "bao_addr": "https://bao.mesh.example:8200",
+          "mount": "auth/approval",
+          "ca_cert_file": "/run/secrets/proxyd-cmd/ca.pem",
+          "allow_http": false
+        }
       }
     }
+  },
+  "approval": {
+    "listen": "127.0.0.1:8472",
+    "public_url": "https://proxyd-approval.example",
+    "timeout_seconds": 300
   },
   "allow_plain_http": true,
   "executors": {
@@ -103,13 +117,25 @@ Hash one credential with `sha256sum` before use.
   },
   "agents": [
     {
-      "name": "bot-1",
+      "name": "bot-local",
       "credential_sha256": "REPLACE_WITH_HEX_SHA256",
-      "enrollment_token_file": "/run/secrets/proxyd-cmd/bot-1.token",
-      "allowed_scopes": ["read", "weather"],
+      "enrollment_token_file": "/run/secrets/proxyd-cmd/bot-local.token",
+      "approval_tier": "local",
+      "allowed_scopes": ["weather"],
       "allowed_paths": {
-        "read": ["secret/data/app"],
         "weather": ["weather/current"]
+      },
+      "max_concurrent": 2,
+      "rate_per_minute": 6
+    },
+    {
+      "name": "bot-secret",
+      "credential_sha256": "REPLACE_WITH_HEX_SHA256",
+      "enrollment_token_file": "/run/secrets/proxyd-cmd/bot-secret.token",
+      "approval_tier": "remote",
+      "allowed_scopes": ["read"],
+      "allowed_paths": {
+        "read": ["secret/data/app"]
       },
       "max_concurrent": 2,
       "rate_per_minute": 6
@@ -117,6 +143,23 @@ Hash one credential with `sha256sum` before use.
   ]
 }
 ```
+
+The `tiers` section defines named approval tiers.
+The `local` and `remote` names are config labels.
+Change tier names and `purpose` values to match the deployment.
+Each tier pairs one approval provider with a strict credential provider.
+A `local` approval tier must have no credential provider and no provider settings.
+An `openbao` approval tier needs the `openbao` credential provider.
+Each agent uses `approval_tier`.
+An agent without `approval_tier` uses `default_tier`.
+The default tier name is `local` when `default_tier` is empty.
+The master selects the tier at startup.
+The agent cannot select or change its tier.
+An unknown tier or a bad provider pair fails startup.
+The agent sees a generic failure when its tier fails.
+The agent never sees the tier failure reason.
+A remote tier failure never falls back to a local tier.
+See [approval tiers](../docs/approval-tiers.md) for the full model and diagrams.
 
 Optional fields set TLS for the listener.
 Set `tls_cert_file` and `tls_key_file` together.
@@ -134,8 +177,8 @@ The master refuses a bad allowed path list at start.
 
 ## Local approval listener
 
-Set `providers.approval` to `local` to use the proxyd-owned approval provider.
-Add an `approval` section:
+Add an `approval` section when a tier uses the `local` approval provider.
+The approval listener is shared by proxyd-hosted approval tiers.
 
 ```json
 "approval": {
@@ -163,37 +206,36 @@ It serves `GET /approval/{id}?token=<view-token>` and `POST /approval/{id}/decis
 The review page is read-only until the user submits approve or deny.
 One decision is accepted for each request.
 View and action tokens are random capability tokens.
+The page shows the tier name and tier purpose.
 The page shows verified request fields and escaped caller text.
+The page escapes configured tier text.
 
 The notifier has one primary and one optional different fallback.
 Only the primary sends when it succeeds.
 A failed primary logs the result and tries the fallback once.
-If both fail, the approval request fails.
-Logs hold the notifier name, role, outcome, and a short reason.
+If both fail, the approval request fails and removes the pending request.
+Logs hold the tier, notifier name, role, outcome, and a short reason.
 Logs never hold URLs, tokens, prompt text, or outputs.
 
 `ntfy` and `webhook` URLs must use HTTPS, except on loopback.
 Token files must have private permissions.
 The default timeout is 300 seconds.
 
-Set `providers.credential` to `local` to use a file-backed local credential provider:
+A local tier has no credential provider.
+`read_secret` fails with a generic error on a local tier.
+Proxyd stores no local secret file and no local secret value.
+Use a remote tier with a credential provider for secret reads.
 
-```json
-"providers": {
-  "approval": "local",
-  "credential": "local",
-  "settings": {
-    "local": {
-      "secret_files": {
-        "secret/data/app": "/run/secrets/proxyd-cmd/app.json"
-      }
-    }
-  }
-}
-```
+The approval listener has no TLS config yet.
+Plain HTTP is acceptable for now.
+TODO: Revisit TLS for the approval listener.
+Pending approvals are in memory only.
+A restart cancels pending approvals.
+TODO: Evaluate key-value persistence for pending approvals.
 
-Each secret file holds one JSON value for that approved path.
-The config holds file paths only, not secret values.
+The proxy-owned review page is shared by all tiers.
+The remote OpenBao tier will use the same page after external notification mode lands.
+Until then the OpenBao provider uses its own review page and notifications.
 
 Stdio mode serves one named local agent.
 Use `--stdio-agent bot-1` for a local MCP client.
@@ -215,13 +257,29 @@ Request a new approval for each command.
 The audit log records `execute` and `execute_refused` events.
 It never records the URL, command text, or output.
 
-The `providers` section selects one approval provider and one credential provider.
-The OpenBao adapter is the built-in provider in the default build.
-The master refuses startup when either provider selection is missing or unknown.
+The `tiers` section defines each approval tier.
+Each tier pairs one approval provider with a strict credential provider.
+The `local` approval provider is built into `proxyd-cmd`.
+The `openbao` adapter is the built-in remote provider in the default build.
+The master refuses startup when tiers are missing, unknown, or badly paired.
 Each provider adapter validates its own settings.
 The OpenBao adapter requires HTTPS, or loopback HTTP, unless `allow_http` is true.
 Build without the `openbao` feature to remove the OpenBao dependency.
 Tests inject in-process fake providers.
+
+## k.ser.ink test stack notes
+
+These notes are for the test stack only.
+Set `approval.public_url` to `https://proxyd-approval.k.ser.ink`.
+Add a separate approval Service and Ingress on port 8472.
+Keep the approval listener off the public web.
+Use a local tier for low-risk agents such as weather.
+Use a remote OpenBao tier for secret reads.
+Set `approval.notification.ntfy` to the NTFY server URL, topic, and priority.
+Mount the NTFY token file from a Kubernetes Secret in the `proxyd` namespace.
+Do not commit the token value.
+The current stack uses the `proxyd-auditor` fake OpenBao provider for tests.
+Wiring waits for the NTFY Secret and a proxyd release with the tier model.
 
 ## Metrics
 
@@ -250,7 +308,7 @@ Metrics:
 
 `proxyd-cmd` writes each log line as one JSON object to stderr.
 Each line has `time`, `level`, `service`, and `event` fields.
-Audit events add `agent`, `scope`, `handle`, and `status` fields.
+Audit events add `tier`, `agent`, `scope`, `handle`, and `status` fields.
 Startup and fatal events add a `message` field.
 `proxyd-auditor` writes each request record as one JSON object to stdout.
 It writes startup and fatal messages to stderr.

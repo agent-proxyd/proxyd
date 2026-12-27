@@ -18,17 +18,21 @@ This repository is the Rust rewrite of the former `cmd-proxyd` Go baseline.
 The current alpha code has these limits:
 
 - The master speaks MCP only.
-- The default build includes the OpenBao provider. No non-OpenBao production provider exists yet.
+- The default build includes the OpenBao remote provider. The built-in local provider has no credential provider.
 - The executor runs in the master process.
 - The master runs one configured typed curl executor for approved handles.
-- The master has a local approval provider, a review page, and NTFY/webhook notifications.
+- The master has a local approval provider, a shared review page, and NTFY/webhook notifications.
+- The config defines named approval tiers with a purpose and a strict provider pair.
+- The master selects one tier for each agent. An agent cannot select its tier.
 - The minion runtime exists, but no code creates Jobs, manages a queue, or collects minion results yet.
 - The Kubernetes Job queue and output logging policy are not built yet.
 
 The OpenBao provider is optional in the build and in config.
 The core uses provider-neutral approval and credential interfaces.
+The local tier has no credential provider and cannot resolve secrets.
 A fake provider pair runs the core in tests.
 MCP is one adapter.
+Read [approval tiers](docs/approval-tiers.md) for the tier model and diagrams.
 The master runs one one-shot `proxyd-minion` Job for each command.
 `proxyd-request` is a future service for general external requests.
 
@@ -37,7 +41,7 @@ The master runs one one-shot `proxyd-minion` Job for each command.
 | Path | Responsibility |
 | --- | --- |
 | `crates/proxyd-core/` | Synchronous types, handle state, provider traits, validation, audit rules. |
-| `crates/proxyd-cmd/` | Master daemon, provider selection, MCP adapter, config, HTTP/stdio serving. |
+| `crates/proxyd-cmd/` | Master daemon, approval tiers, MCP adapter, config, HTTP/stdio serving. |
 | `crates/proxyd-provider-openbao/` | Optional OpenBao HTTP provider adapter, enabled by the default `openbao` feature. |
 | `crates/proxyd-minion/` | One-shot worker that runs one bounded command task. |
 | `crates/proxyd-auditor/` | Logging OpenBao test provider for local and cluster tests. |
@@ -45,6 +49,7 @@ The master runs one one-shot `proxyd-minion` Job for each command.
 | `deploy/k3s/minion/` | Example RBAC, NetworkPolicy, and Job template. |
 | `deploy/compose/` | Single-host Docker Compose test stack. |
 | `deploy/README.md` | Deployment, config, image, and minion notes. |
+| `docs/approval-tiers.md` | Approval tier model, local tier details, and diagrams. |
 | `docs/llm-wiki/` | Compact architecture and diagram context. |
 
 ## Build and test

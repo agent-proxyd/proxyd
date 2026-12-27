@@ -67,18 +67,25 @@ fn compose_stack_files_match_the_contract() {
     assert_eq!(config["listen"], "0.0.0.0:8471");
     assert_eq!(config["metrics_listen"], "0.0.0.0:9091");
     assert_eq!(config["allow_plain_http"], true);
-    assert_eq!(config["providers"]["approval"], "openbao");
-    assert_eq!(config["providers"]["credential"], "openbao");
+    assert!(config.get("providers").is_none());
+    assert_eq!(config["default_tier"], "remote");
+    assert_eq!(config["tiers"]["remote"]["approval"], "openbao");
+    assert_eq!(config["tiers"]["remote"]["credential"], "openbao");
+    assert!(!config["tiers"]["remote"]["purpose"]
+        .as_str()
+        .unwrap()
+        .is_empty());
     assert_eq!(
-        config["providers"]["settings"]["openbao"]["bao_addr"],
+        config["tiers"]["remote"]["settings"]["openbao"]["bao_addr"],
         "http://proxyd-auditor:8080"
     );
     assert_eq!(
-        config["providers"]["settings"]["openbao"]["allow_http"],
+        config["tiers"]["remote"]["settings"]["openbao"]["allow_http"],
         true
     );
     let agent = &config["agents"][0];
     assert_eq!(agent["name"], "bot-compose");
+    assert_eq!(agent["approval_tier"], "remote");
     assert_eq!(agent["credential_sha256"], hash_hex(TEST_TOKEN));
     assert_eq!(
         agent["enrollment_token_file"],

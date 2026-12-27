@@ -5,15 +5,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use proxyd_core::{
-    AgentConfig, ApprovalProvider, ApprovalRequest, ApprovalStart, Config, CredentialProvider,
-    CredentialRequest, HandleStatus, PollResponse, ProviderError, SecretString, TargetCredential,
+    AgentConfig, ApprovalProvider, ApprovalRequest, ApprovalStart, ApprovalTierConfig, Config,
+    CredentialProvider, CredentialRequest, HandleStatus, PollResponse, ProviderError, SecretString,
+    TargetCredential,
 };
 use serde_json::json;
 
 use crate::audit::AuditSink;
 use crate::server::Server;
 
-use super::support::{hash_hex, structured, tool_call, MemoryAudit};
+use super::support::{hash_hex, openbao_tiers, structured, tool_call, MemoryAudit};
 
 struct FakeApproval;
 
@@ -73,59 +74,85 @@ impl CredentialProvider for FakeCredential {
 }
 
 #[test]
-fn config_parses_provider_selection_and_rejects_unknown_fields() {
+fn config_parses_tier_selection_and_rejects_unknown_fields() {
     let raw = r#"{
-        "providers": {
-            "approval": "openbao",
-            "credential": "custom",
-            "settings": {
-                "openbao": {"bao_addr": "https://bao.mesh.example:8200"}
+        "default_tier": "remote",
+        "tiers": {
+            "local": {
+                "purpose": "Proxy-owned approval",
+                "approval": "local"
+            },
+            "remote": {
+                "purpose": "External policy approval",
+                "approval": "openbao",
+                "credential": "openbao",
+                "settings": {
+                    "openbao": {"bao_addr": "https://bao.mesh.example:8200"}
+                }
             }
         },
         "agents": []
     }"#;
     let cfg: Config = serde_json::from_str(raw).unwrap();
-    assert_eq!(cfg.providers.approval, "openbao");
-    assert_eq!(cfg.providers.credential, "custom");
-    assert!(cfg.providers.settings.contains_key("openbao"));
+    assert_eq!(cfg.default_tier, "remote");
+    assert_eq!(cfg.tiers["local"].approval, "local");
+    assert!(cfg.tiers["local"].credential.is_empty());
+    assert_eq!(cfg.tiers["remote"].credential, "openbao");
+    assert!(cfg.tiers["remote"].settings.contains_key("openbao"));
 
-    let old = r#"{"bao_addr":"https://bao.mesh.example:8200","agents":[]}"#;
+    let old = r#"{"providers":{"approval":"openbao","credential":"openbao"}}"#;
     assert!(serde_json::from_str::<Config>(old).is_err());
 
     let bad = r#"{
-        "providers": {
-            "approval": "openbao",
-            "credential": "openbao",
-            "extra": true
-        },
-        "agents": []
+        "tiers": {
+            "local": {
+                "purpose": "Proxy-owned approval",
+                "approval": "local",
+                "extra": true
+            }
+        }
     }"#;
     assert!(serde_json::from_str::<Config>(bad).is_err());
 }
 
 #[test]
-fn providers_refuse_missing_approval_or_credential() {
-    let mut cfg = Config::default();
+fn providers_refuse_missing_or_invalid_tiers() {
+    let cfg = Config::default();
     let err = crate::providers::build(&cfg).unwrap_err().to_string();
-    assert!(err.contains("approval provider"), "error: {err}");
-    cfg.providers.approval = "openbao".to_string();
+    assert!(err.contains("approval tier"), "error: {err}");
+
+    let mut cfg = Config {
+        tiers: BTreeMap::from([(
+            "local".to_string(),
+            ApprovalTierConfig {
+                purpose: "Proxy-owned approval".to_string(),
+                approval: "local".to_string(),
+                ..ApprovalTierConfig::default()
+            },
+        )]),
+        default_tier: "local".to_string(),
+        ..Config::default()
+    };
     let err = crate::providers::build(&cfg).unwrap_err().to_string();
-    assert!(err.contains("credential provider"), "error: {err}");
+    assert!(err.contains("approval.listen"), "error: {err}");
+
+    cfg.approval.listen = "127.0.0.1:18472".to_string();
+    assert!(crate::providers::build(&cfg).is_ok());
+
+    cfg.tiers.get_mut("local").unwrap().credential = "openbao".to_string();
+    let err = crate::providers::build(&cfg).unwrap_err().to_string();
+    assert!(
+        err.contains("must not have a credential provider"),
+        "error: {err}"
+    );
 }
 
 #[cfg(not(feature = "openbao"))]
 #[test]
 fn openbao_provider_is_unavailable_without_feature() {
-    let settings = BTreeMap::from([(
-        "openbao".to_string(),
-        json!({"bao_addr": "https://bao.mesh.example:8200"}),
-    )]);
     let cfg = Config {
-        providers: proxyd_core::ProvidersConfig {
-            approval: "openbao".to_string(),
-            credential: "openbao".to_string(),
-            settings,
-        },
+        tiers: openbao_tiers("https://bao.mesh.example:8200"),
+        default_tier: "remote".to_string(),
         ..Config::default()
     };
     let err = crate::providers::build(&cfg).unwrap_err().to_string();
@@ -134,43 +161,40 @@ fn openbao_provider_is_unavailable_without_feature() {
 
 #[cfg(feature = "openbao")]
 #[test]
-fn openbao_provider_selection_builds_and_rejects_bad_settings() {
-    let settings = BTreeMap::from([(
-        "openbao".to_string(),
-        json!({
-            "bao_addr": "https://bao.mesh.example:8200",
-            "mount": "auth/approval",
-            "ca_cert_file": ""
-        }),
-    )]);
+fn openbao_tier_builds_and_rejects_bad_settings() {
     let cfg = Config {
-        providers: proxyd_core::ProvidersConfig {
-            approval: "openbao".to_string(),
-            credential: "openbao".to_string(),
-            settings,
-        },
+        tiers: openbao_tiers("https://bao.mesh.example:8200"),
+        default_tier: "remote".to_string(),
         ..Config::default()
     };
-    assert!(crate::providers::build(&cfg).is_ok());
+    let providers = crate::providers::build(&cfg).unwrap();
+    assert!(providers.tiers["remote"].credential.is_some());
+    assert!(providers.approval_ui.is_none());
 
     let mut bad = cfg.clone();
-    bad.providers.settings.insert(
-        "openbao".to_string(),
-        json!({"bao_addr": "https://bao.mesh.example:8200", "extra": true}),
+    bad.tiers.insert(
+        "remote".to_string(),
+        ApprovalTierConfig {
+            settings: BTreeMap::from([(
+                "openbao".to_string(),
+                json!({"bao_addr": "https://bao.mesh.example:8200", "extra": true}),
+            )]),
+            ..super::support::openbao_tier("https://bao.mesh.example:8200")
+        },
     );
     assert!(crate::providers::build(&bad).is_err());
 
     let mut bad = cfg.clone();
-    bad.providers.approval = "missing".to_string();
+    bad.tiers.get_mut("remote").unwrap().approval = "missing".to_string();
     assert!(crate::providers::build(&bad).is_err());
 
     let mut bad = cfg;
-    bad.providers.credential = "missing".to_string();
+    bad.tiers.get_mut("remote").unwrap().credential = "missing".to_string();
     assert!(crate::providers::build(&bad).is_err());
 }
 
 #[test]
-fn new_server_refuses_missing_providers() {
+fn new_server_refuses_missing_tiers() {
     let cfg = Config {
         listen: "127.0.0.1:8471".to_string(),
         agents: vec![AgentConfig {
@@ -194,11 +218,8 @@ async fn fake_providers_serve_mcp_without_openbao() {
     fs::set_permissions(&token_path, fs::Permissions::from_mode(0o600)).unwrap();
     let cfg = Config {
         listen: "127.0.0.1:8471".to_string(),
-        providers: proxyd_core::ProvidersConfig {
-            approval: "fake-approval".to_string(),
-            credential: "fake-credential".to_string(),
-            settings: BTreeMap::new(),
-        },
+        tiers: openbao_tiers("https://bao.mesh.example:8200"),
+        default_tier: "remote".to_string(),
         agents: vec![AgentConfig {
             name: "bot-a".to_string(),
             credential_sha256: hash_hex("cred-a"),
@@ -208,6 +229,7 @@ async fn fake_providers_serve_mcp_without_openbao() {
                 "read".to_string(),
                 vec!["secret/data/app".to_string()],
             )]),
+            approval_tier: "remote".to_string(),
             max_concurrent: 2,
             rate_per_minute: 60,
             ..AgentConfig::default()

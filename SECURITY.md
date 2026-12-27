@@ -23,9 +23,10 @@ The executor runs in the master process.
 The minion Job manifest is a template only.
 No live cluster has verified the manifests.
 No real MCP client has verified interop.
-The default build includes the OpenBao approval provider.
-The config selects one approval provider and one credential provider.
-The master refuses startup when either selection is missing.
+The default build includes the OpenBao remote provider adapter.
+The config defines named approval tiers with a purpose and a strict provider pair.
+The master selects one tier for each agent.
+The master refuses startup when a tier is missing, unknown, or badly paired.
 A build without the `openbao` feature has no OpenBao dependency.
 
 ## Trust boundary
@@ -50,17 +51,35 @@ Startup and fatal messages are JSON lines with a `message` field.
 Audit lines never write a token, credential, reason, or claim value.
 Claim keys only.
 
+## Approval tiers
+
+The master selects one approval tier for each agent.
+The agent cannot select or change the tier with tool arguments.
+A local tier uses the `local` approval provider and no credential provider.
+A local tier has no provider settings and no local secret files.
+A remote tier pairs the `openbao` approval provider with the `openbao` credential provider.
+A failed remote tier never falls back to a local tier.
+The agent gets a generic failure without the tier failure reason.
+A local tier cannot resolve secrets, so `read_secret` fails with a generic error.
+The master refuses startup when a tier name, purpose, default tier, agent tier, or provider pair is bad.
+
 ## Approval listener
 
-The local approval listener is separate from the MCP listener and metrics listener.
+The approval listener is shared by proxyd-hosted approval tiers.
+It is separate from the MCP listener and metrics listener.
 It binds loopback by default.
 Plain HTTP on a non-loopback bind needs `allow_plain_http`.
+The approval listener has no TLS config yet.
+TODO: Revisit approval listener TLS.
+The review page shows the tier name and tier purpose.
 The review page uses a random view token.
 The decision endpoint uses a separate random action token.
-The page escapes all caller text.
+The page escapes all caller text and configured tier text.
 GET requests never change approval state.
 A request accepts one decision.
 Approval tokens expire with the request.
+Pending local approvals live in memory only.
+A restart cancels pending approvals.
 Notifier logs hold no URL, token, prompt text, or secret value.
 Only one primary notifier sends during normal operation.
 A failed primary tries one configured fallback once.
@@ -110,13 +129,15 @@ The listener sets connection and request timeouts.
 
 ## Provider model
 
-The core uses one approval and policy provider and one credential provider.
-The config selects each provider by name.
-The master refuses startup when either provider selection is missing.
-The OpenBao plugin is one optional approval and policy provider.
-The OpenBao adapter is optional in the build and selected in config.
+The core uses one approval and policy provider and one credential provider for each tier.
+The tier config selects each provider by name and keeps a strict pair.
+The master refuses startup when a tier or provider pair is missing or unknown.
+The OpenBao plugin is one optional remote approval and policy provider.
+The OpenBao adapter is optional in the build and selected by a remote tier.
+The local approval provider is built into `proxyd-cmd` and has no credential provider.
 The core does not import plugin code or require an OpenBao mount.
-A plugin-free deployment needs another approval provider and another credential provider.
+A plugin-free deployment can use the local tier for command scopes.
+Secret reads need a remote tier with a credential provider.
 The master holds approved grants and target credentials.
 The minion gets one task and one short-lived credential.
 The master deletes the credential after the command.

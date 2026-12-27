@@ -8,7 +8,7 @@ See [diagrams.md](diagrams.md) for Mermaid JS views.
 The Rust workspace holds these crates:
 
 - `crates/proxyd-core`: synchronous types, handle state, provider traits, validation, task/result protocol, and minion Job manifest.
-- `crates/proxyd-cmd`: master binary, config loading, provider selection, MCP adapter, HTTP/stdio serving, audit.
+- `crates/proxyd-cmd`: master binary, config loading, tier construction, MCP adapter, HTTP/stdio serving, audit.
 - `crates/proxyd-provider-openbao`: optional HTTP provider adapter behind the `openbao` Cargo feature.
 - `crates/proxyd-minion`: one-shot worker that reads one task file, runs one command, and writes one bounded result JSON.
 - `crates/proxyd-auditor`: logging OpenBao test provider that records sanitized requests.
@@ -20,17 +20,26 @@ The alpha `execute` tool runs one configured typed curl request for an approved 
 The URL comes from the approved `url` claim and must match an allowed HTTPS host.
 The `local` approval provider owns pending requests, a review page, and NTFY/webhook notifications.
 The approval listener is separate from the MCP and metrics listeners.
+The config defines named approval tiers with a purpose and a strict provider pair.
+The master selects one tier for each agent.
+The agent cannot select or change the tier.
+An agent without `approval_tier` uses `default_tier`.
+See [approval tiers](../approval-tiers.md) for local tier details and diagrams.
 
-The default build includes the OpenBao approval provider.
-The config selects one approval provider and one credential provider.
-The master refuses startup when either provider selection is missing.
+The default build includes the OpenBao remote provider adapter.
+A local tier has the `local` approval provider and no credential provider.
+A remote tier pairs the `openbao` approval provider with the `openbao` credential provider.
+The master refuses startup when tiers are missing, unknown, or badly paired.
 A build without the `openbao` feature has no OpenBao dependency.
 The master reads an enrollment token file for each agent.
-The master asks the approval provider and polls for a decision.
+The master asks the bound tier approval provider and polls for a decision.
 The approved grant stays in the master.
 The credential provider resolves the grant into the target credential.
+A local tier refuses `read_secret` because it has no credential provider.
 The OpenBao adapter calls OpenBao from the master process.
 The OpenBao adapter requires HTTPS, or loopback HTTP, unless `allow_http` is true.
+A remote tier failure does not fall back to a local tier.
+The agent gets a generic failure without the failure reason.
 
 `proxyd-core` holds a minion Job manifest template and catalog types.
 `proxyd-minion` runs one verified task with bounded output and a hard timeout.
@@ -44,12 +53,14 @@ The core uses two provider interfaces:
 - The approval and policy provider returns a decision and a short-lived grant.
 - The credential provider resolves or exchanges the grant for a target credential.
 
-The provider config selects one approval provider and one credential provider.
-The master refuses startup when either provider selection is missing.
-The OpenBao adapter is optional in the build and selected in config.
+The tier config pairs approval and credential providers for each named tier.
+The master refuses startup when a tier is missing, unknown, or badly paired.
+The `local` approval provider is built into `proxyd-cmd` and has no credential provider.
+The OpenBao adapter is optional in the build and selected by a remote tier.
 The OpenBao adapter maps agent records, scopes, claims, policies, and limits to the core contract.
 The core does not import plugin code or require an OpenBao mount.
-A plugin-free deployment needs another approval provider and another credential provider.
+A plugin-free deployment can use the local tier for command scopes.
+Secret reads need a remote tier with a credential provider.
 Fake providers run the core in tests.
 MCP is one adapter. HTTP and CLI adapters can follow.
 
@@ -84,7 +95,7 @@ The agent gets only the handle and the bounded result.
 
 | Path | Responsibility |
 | --- | --- |
-| `crates/proxyd-core/src/config.rs` | Typed core config, provider selection, and minion types. |
+| `crates/proxyd-core/src/config.rs` | Typed core config, approval tiers, and minion types. |
 | `crates/proxyd-core/src/handle.rs` | Handle lifecycle state machine. |
 | `crates/proxyd-core/src/provider.rs` | Approval and credential provider traits. |
 | `crates/proxyd-core/src/validation.rs` | Scope, path, and claim validation. |
@@ -98,7 +109,7 @@ The agent gets only the handle and the bounded result.
 | `crates/proxyd-core/src/metrics.rs` | Small Prometheus text format registry. |
 | `crates/proxyd-cmd/src/approval.rs` | Local approval listener, review page, notifier chain, local provider. |
 | `crates/proxyd-cmd/src/server.rs` | Agents, handles, rate limits, tool operations. |
-| `crates/proxyd-cmd/src/providers.rs` | Provider selection and construction. |
+| `crates/proxyd-cmd/src/providers.rs` | Tier construction, strict provider pairing, and shared approval UI wiring. |
 | `crates/proxyd-cmd/src/mcp.rs` | MCP JSON-RPC, HTTP router, stdio server. |
 | `crates/proxyd-cmd/src/config.rs` | Config file and secret permission checks. |
 | `crates/proxyd-cmd/src/serve.rs` | HTTP, TLS, and metrics serving. |
@@ -113,10 +124,12 @@ The agent gets only the handle and the bounded result.
 ## Current limits
 
 - The current alpha master speaks MCP only.
-- The default build includes the OpenBao provider. No non-OpenBao production provider exists yet.
+- The default build includes the OpenBao remote provider. The built-in local provider has no credential provider.
 - The current executor runs in the master process.
 - The alpha execute tool supports one curl executor.
 - The local approval provider and NTFY/webhook notifiers support in-memory pending requests.
+- The approval listener allows plain HTTP with config and has no TLS config yet.
+- The remote OpenBao tier review page forwarding needs the plugin external-notification mode.
 - No code creates Jobs, manages a queue, or collects minion results yet.
 - The minion runtime is not connected to the master yet.
 - No credential broker or output audit policy exists yet.
