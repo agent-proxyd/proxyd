@@ -52,6 +52,8 @@ struct ApprovalRecord {
     review_id: String,
     view_token: String,
     action_token: String,
+    tier: String,
+    tier_purpose: String,
     agent: String,
     scope: String,
     path: String,
@@ -87,6 +89,8 @@ pub(crate) struct ApprovalUi {
 #[derive(Debug)]
 struct ApprovalPrompt {
     review_id: String,
+    tier: String,
+    tier_purpose: String,
     agent: String,
     scope: String,
     path: String,
@@ -104,8 +108,8 @@ impl ApprovalPrompt {
 
     fn message_text(&self) -> String {
         let mut message = format!(
-            "Agent: {}\nScope: {}\nPath: {}\nReason: {}\n",
-            self.agent, self.scope, self.path, self.reason
+            "Tier: {}\nPurpose: {}\nAgent: {}\nScope: {}\nPath: {}\nReason: {}\n",
+            self.tier, self.tier_purpose, self.agent, self.scope, self.path, self.reason
         );
         for (key, value) in &self.claims {
             message.push_str(&format!("Claim {key}: {value}\n"));
@@ -155,6 +159,7 @@ impl NotifierChain {
                         ("role", "primary"),
                         ("outcome", "sent"),
                         ("reason", ""),
+                        ("tier", prompt.tier.as_str()),
                     ],
                 );
                 Ok(())
@@ -169,6 +174,7 @@ impl NotifierChain {
                         ("role", "primary"),
                         ("outcome", "failed"),
                         ("reason", reason),
+                        ("tier", prompt.tier.as_str()),
                     ],
                 );
                 let Some(fallback) = &self.fallback else {
@@ -178,7 +184,10 @@ impl NotifierChain {
                     "info",
                     "approval_notify_fallback",
                     "trying fallback notifier",
-                    &[("notifier", fallback.name())],
+                    &[
+                        ("notifier", fallback.name()),
+                        ("tier", prompt.tier.as_str()),
+                    ],
                 );
                 match fallback.send(prompt).await {
                     Ok(()) => {
@@ -191,6 +200,7 @@ impl NotifierChain {
                                 ("role", "fallback"),
                                 ("outcome", "sent"),
                                 ("reason", ""),
+                                ("tier", prompt.tier.as_str()),
                             ],
                         );
                         Ok(())
@@ -205,6 +215,7 @@ impl NotifierChain {
                                 ("role", "fallback"),
                                 ("outcome", "failed"),
                                 ("reason", reason),
+                                ("tier", prompt.tier.as_str()),
                             ],
                         );
                         Err(reason)
@@ -286,6 +297,8 @@ impl WebhookNotifier {
     async fn send(&self, prompt: &ApprovalPrompt) -> Result<(), &'static str> {
         let payload = json!({
             "id": prompt.review_id,
+            "tier": prompt.tier,
+            "tier_purpose": prompt.tier_purpose,
             "agent": prompt.agent,
             "scope": prompt.scope,
             "path": prompt.path,
@@ -387,9 +400,9 @@ fn build_notifier_chain(config: &NotificationConfig) -> AppResult<Option<Notifie
     Ok(Some(NotifierChain { primary, fallback }))
 }
 
-/// Build the local approval UI and notifier chain when configured.
+/// Build the shared approval UI and notifier chain when an approval listener exists.
 pub(crate) fn build_approval_ui(cfg: &Config) -> AppResult<Option<Arc<ApprovalUi>>> {
-    if cfg.providers.approval.trim() != "local" || cfg.approval.listen.is_empty() {
+    if cfg.approval.listen.is_empty() {
         return Ok(None);
     }
     let notifier = build_notifier_chain(&cfg.approval.notification)?;
@@ -408,6 +421,8 @@ impl ApprovalUi {
     fn record_prompt(&self, record: &ApprovalRecord) -> ApprovalPrompt {
         ApprovalPrompt {
             review_id: record.review_id.clone(),
+            tier: record.tier.clone(),
+            tier_purpose: record.tier_purpose.clone(),
             agent: record.agent.clone(),
             scope: record.scope.clone(),
             path: record.path.clone(),
@@ -428,7 +443,12 @@ impl ApprovalUi {
         }
     }
 
-    async fn create_local(&self, request: ApprovalRequest) -> Result<ApprovalStart, ProviderError> {
+    async fn create_local(
+        &self,
+        request: ApprovalRequest,
+        tier: &str,
+        tier_purpose: &str,
+    ) -> Result<ApprovalStart, ProviderError> {
         let now = Instant::now();
         let timeout = self.config.effective_timeout_seconds();
         let (request_id, poll_token, prompt) = {
@@ -461,6 +481,8 @@ impl ApprovalUi {
                 review_id: review_id.clone(),
                 view_token,
                 action_token,
+                tier: tier.to_string(),
+                tier_purpose: tier_purpose.to_string(),
                 agent: request.agent_id,
                 scope: request.scope,
                 path,
@@ -723,7 +745,9 @@ fn render_page(record: &ApprovalRecord, now: Instant) -> String {
          button{{font-size:1rem;padding:.6rem 1.2rem;margin:.5rem .5rem .5rem 0}}</style></head>\
          <body><h1>Approval request</h1>\
          <p class=\"status\">Status: <strong>{}</strong> · expires in {}s</p>\
-         <table><tr><th>Agent</th><td>{}</td></tr>\
+         <table><tr><th>Tier</th><td>{}</td></tr>\
+         <tr><th>Tier purpose</th><td>{}</td></tr>\
+         <tr><th>Agent</th><td>{}</td></tr>\
          <tr><th>Scope</th><td>{}</td></tr>\
          <tr><th>Path</th><td>{}</td></tr></table>\
          <h2>Unverified caller text</h2>\
@@ -733,6 +757,8 @@ fn render_page(record: &ApprovalRecord, now: Instant) -> String {
         status_label,
         status_label,
         remaining,
+        escape_html(&record.tier),
+        escape_html(&record.tier_purpose),
         escape_html(&record.agent),
         escape_html(&record.scope),
         escape_html(&record.path),
@@ -745,11 +771,17 @@ fn render_page(record: &ApprovalRecord, now: Instant) -> String {
 #[derive(Debug)]
 pub(crate) struct LocalApprovalProvider {
     ui: Arc<ApprovalUi>,
+    tier_name: String,
+    tier_purpose: String,
 }
 
 impl LocalApprovalProvider {
-    pub(crate) fn new(ui: Arc<ApprovalUi>) -> Self {
-        Self { ui }
+    pub(crate) fn new(ui: Arc<ApprovalUi>, tier_name: &str, tier_purpose: &str) -> Self {
+        Self {
+            ui,
+            tier_name: tier_name.to_string(),
+            tier_purpose: tier_purpose.to_string(),
+        }
     }
 }
 
@@ -759,7 +791,9 @@ impl ApprovalProvider for LocalApprovalProvider {
         &self,
         request: ApprovalRequest,
     ) -> Result<ApprovalStart, ProviderError> {
-        self.ui.create_local(request).await
+        self.ui
+            .create_local(request, &self.tier_name, &self.tier_purpose)
+            .await
     }
 
     async fn poll_approval(

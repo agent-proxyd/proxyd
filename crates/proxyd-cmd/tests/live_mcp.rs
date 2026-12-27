@@ -44,14 +44,18 @@ fn write_config(dir: &Path, bao_url: &str, listen: &str) -> PathBuf {
     let cfg = json!({
         "listen": listen,
         "metrics_listen": format!("127.0.0.1:{}", free_port()),
-        "providers": {
-            "approval": "openbao",
-            "credential": "openbao",
-            "settings": {
-                "openbao": {
-                    "bao_addr": bao_url,
-                    "mount": "auth/approval",
-                    "ca_cert_file": ""
+        "default_tier": "remote",
+        "tiers": {
+            "remote": {
+                "purpose": "External policy approval for secrets",
+                "approval": "openbao",
+                "credential": "openbao",
+                "settings": {
+                    "openbao": {
+                        "bao_addr": bao_url,
+                        "mount": "auth/approval",
+                        "ca_cert_file": ""
+                    }
                 }
             }
         },
@@ -59,6 +63,7 @@ fn write_config(dir: &Path, bao_url: &str, listen: &str) -> PathBuf {
             "name": "bot-live",
             "credential_sha256": hash_hex("cred-live"),
             "enrollment_token_file": token.to_string_lossy(),
+            "approval_tier": "remote",
             "allowed_scopes": ["read"],
             "allowed_paths": {"read": ["secret/data/app"]},
             "max_concurrent": 2,
@@ -135,6 +140,7 @@ fn assert_audit(stderr: &str, reason: &str) {
     assert!(
         lines.iter().any(|event| {
             event["event"] == "request"
+                && event["tier"] == "remote"
                 && event["agent"] == "bot-live"
                 && event["scope"] == "read"
                 && event["status"] == "pending"

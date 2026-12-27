@@ -10,8 +10,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
 use proxyd_core::{
-    AgentConfig, ApprovalConfig, Config, ExecutorConfig, NotificationConfig, NtfyConfig,
-    ProvidersConfig, WebhookConfig,
+    AgentConfig, ApprovalConfig, ApprovalTierConfig, Config, ExecutorConfig, NotificationConfig,
+    NtfyConfig, WebhookConfig,
 };
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -21,6 +21,8 @@ use crate::config::validate_approval;
 use crate::server::Server;
 
 use super::support::{hash_hex, is_error, result_text, structured, tool_call, MemoryAudit};
+
+const LOCAL_PURPOSE: &str = "Low-risk <local> approval";
 
 async fn capture_server(status: StatusCode) -> (String, Arc<Mutex<Vec<Value>>>) {
     async fn handler(
@@ -42,14 +44,7 @@ async fn capture_server(status: StatusCode) -> (String, Arc<Mutex<Vec<Value>>>) 
     (format!("http://{addr}/"), captured)
 }
 
-fn local_settings(secret_file: &str) -> BTreeMap<String, Value> {
-    BTreeMap::from([(
-        "local".to_string(),
-        json!({"secret_files": {"secret/data/app": secret_file}}),
-    )])
-}
-
-fn test_config(token_file: &str, secret_file: &str, notification: NotificationConfig) -> Config {
+fn test_config(token_file: &str, notification: NotificationConfig) -> Config {
     let mut allowed_paths = BTreeMap::new();
     allowed_paths.insert("read".to_string(), vec!["secret/data/app".to_string()]);
     allowed_paths.insert("weather".to_string(), vec!["weather/current".to_string()]);
@@ -67,15 +62,21 @@ fn test_config(token_file: &str, secret_file: &str, notification: NotificationCo
     Config {
         listen: "127.0.0.1:0".to_string(),
         metrics_listen: "127.0.0.1:0".to_string(),
-        providers: ProvidersConfig {
-            approval: "local".to_string(),
-            credential: "local".to_string(),
-            settings: local_settings(secret_file),
-        },
+        tiers: BTreeMap::from([(
+            "local".to_string(),
+            ApprovalTierConfig {
+                purpose: LOCAL_PURPOSE.to_string(),
+                approval: "local".to_string(),
+                credential: String::new(),
+                settings: BTreeMap::new(),
+            },
+        )]),
+        default_tier: "local".to_string(),
         agents: vec![AgentConfig {
             name: "bot-a".to_string(),
             credential_sha256: hash_hex("cred-a"),
             enrollment_token_file: token_file.to_string(),
+            approval_tier: "local".to_string(),
             allowed_scopes: vec!["read".to_string(), "weather".to_string()],
             allowed_paths,
             max_concurrent: 2,
@@ -95,28 +96,16 @@ fn test_config(token_file: &str, secret_file: &str, notification: NotificationCo
 
 fn local_context(
     notification: NotificationConfig,
-) -> (Arc<Server>, Arc<MemoryAudit>, tempfile::TempDir, String) {
+) -> (Arc<Server>, Arc<MemoryAudit>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let token = dir.path().join("a.token");
     fs::write(&token, "enroll-a").unwrap();
     fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
-    let secret = dir.path().join("app.json");
-    fs::write(
-        &secret,
-        r#"{"data":{"path":"secret/data/app","value":"local-secret"}}"#,
-    )
-    .unwrap();
-    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
-    let cfg = test_config(
-        &token.to_string_lossy(),
-        &secret.to_string_lossy(),
-        notification,
-    );
+    let cfg = test_config(&token.to_string_lossy(), notification);
     let audit = Arc::new(MemoryAudit::default());
     let audit_sink: Arc<dyn AuditSink> = audit.clone();
     let server = Arc::new(Server::new(cfg, audit_sink).unwrap());
-    let secret_file = secret.to_string_lossy().into_owned();
-    (server, audit, dir, secret_file)
+    (server, audit, dir)
 }
 
 async fn request(server: &Arc<Server>, scope: &str, path: &str, claims: Value) -> String {
@@ -190,14 +179,16 @@ fn webhook_only(url: &str) -> NotificationConfig {
 }
 
 #[tokio::test]
-async fn local_approval_review_and_read_secret_flow() {
+async fn local_approval_review_and_no_credential_read_secret_flow() {
     let (url, captured) = capture_server(StatusCode::OK).await;
-    let (server, audit, _dir, _) = local_context(webhook_only(&url));
+    let (server, audit, _dir) = local_context(webhook_only(&url));
     let handle = request(&server, "read", "secret/data/app", json!({})).await;
 
     let entries = captured.lock().unwrap().clone();
     assert_eq!(entries.len(), 1, "captured: {entries:?}");
     let entry = &entries[0];
+    assert_eq!(entry["tier"], "local");
+    assert_eq!(entry["tier_purpose"], LOCAL_PURPOSE);
     assert_eq!(entry["agent"], "bot-a");
     assert_eq!(entry["scope"], "read");
     assert_eq!(entry["path"], "secret/data/app");
@@ -216,6 +207,8 @@ async fn local_approval_review_and_read_secret_flow() {
     let (status, page) = approval_get(&server, &path_of(review_url)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("Pending"), "{page}");
+    assert!(page.contains("Low-risk &lt;local&gt; approval"), "{page}");
+    assert!(!page.contains("Low-risk <local> approval"), "{page}");
     assert!(
         page.contains("private reason &lt;b&gt;tag&lt;/b&gt;"),
         "{page}"
@@ -245,8 +238,11 @@ async fn local_approval_review_and_read_secret_flow() {
         json!({"handle": handle, "path": "secret/data/app"}),
     )
     .await;
-    assert!(!is_error(&result), "read failed: {result}");
-    assert_eq!(structured(&result)["data"]["data"]["value"], "local-secret");
+    assert!(
+        is_error(&result),
+        "local tier read_secret must fail: {result}"
+    );
+    assert_eq!(result_text(&result), "read secret failed");
 
     let (status, page) = approval_get(&server, &path_of(review_url)).await;
     assert_eq!(status, StatusCode::OK);
@@ -254,14 +250,15 @@ async fn local_approval_review_and_read_secret_flow() {
 
     let audit_text = audit.text();
     assert!(!audit_text.contains("private reason"));
-    assert!(!audit_text.contains("local-secret"));
     assert!(!audit_text.contains("token="));
+    assert!(audit_text.contains("\"tier\":\"local\""));
+    assert!(audit_text.contains("\"no_credential_provider\""));
 }
 
 #[tokio::test]
 async fn local_approval_deny_is_terminal() {
     let (url, captured) = capture_server(StatusCode::OK).await;
-    let (server, _audit, _dir, _) = local_context(webhook_only(&url));
+    let (server, _audit, _dir) = local_context(webhook_only(&url));
     let handle = request(
         &server,
         "weather",
@@ -306,7 +303,7 @@ async fn ntfy_primary_sends_actions_without_fallback() {
             token_file: String::new(),
         },
     };
-    let (server, _audit, _dir, _) = local_context(notification);
+    let (server, _audit, _dir) = local_context(notification);
     let _ = request(
         &server,
         "weather",
@@ -318,6 +315,9 @@ async fn ntfy_primary_sends_actions_without_fallback() {
     assert_eq!(ntfy.len(), 1);
     assert_eq!(ntfy[0]["topic"], "proxyd-approvals");
     assert_eq!(ntfy[0]["priority"], 4);
+    let message = ntfy[0]["message"].as_str().unwrap();
+    assert!(message.contains("Tier: local"), "{message}");
+    assert!(message.contains(LOCAL_PURPOSE), "{message}");
     assert!(ntfy[0]["click"].as_str().unwrap().contains("/approval/"));
     assert_eq!(ntfy[0]["actions"].as_array().unwrap().len(), 3);
     assert!(webhook_captured.lock().unwrap().is_empty());
@@ -341,7 +341,7 @@ async fn failed_primary_notifier_uses_fallback_once() {
             token_file: String::new(),
         },
     };
-    let (server, _audit, _dir, _) = local_context(notification);
+    let (server, _audit, _dir) = local_context(notification);
     let handle = request(
         &server,
         "weather",
@@ -355,6 +355,10 @@ async fn failed_primary_notifier_uses_fallback_once() {
     assert_eq!(fallback.len(), 1);
     assert_eq!(fallback[0]["topic"], "proxyd-fallback");
     assert_eq!(fallback[0]["priority"], 3);
+    assert!(fallback[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Tier: local"));
 }
 
 #[tokio::test]
@@ -375,7 +379,7 @@ async fn both_notifiers_fail_returns_error_and_removes_request() {
             token_file: String::new(),
         },
     };
-    let (server, _audit, _dir, _) = local_context(notification);
+    let (server, _audit, _dir) = local_context(notification);
     let result = tool_call(
         &server,
         "cred-a",
@@ -396,7 +400,6 @@ async fn both_notifiers_fail_returns_error_and_removes_request() {
 fn validate_approval_rejects_bad_states() {
     let mut cfg = test_config(
         "/tmp/token",
-        "/tmp/secret",
         webhook_only("https://bridge.example/approval"),
     );
     assert!(validate_approval(&cfg).is_ok());
@@ -426,7 +429,6 @@ fn validate_approval_rejects_bad_states() {
     bad_priority.approval.notification.ntfy.priority = 9;
     assert!(validate_approval(&bad_priority).is_err());
 
-    cfg.providers.approval = "local".to_string();
     cfg.approval.listen = String::new();
     assert!(validate_approval(&cfg).is_err());
 }
@@ -434,7 +436,7 @@ fn validate_approval_rejects_bad_states() {
 #[tokio::test]
 async fn approval_listener_is_separate_from_mcp_routes() {
     let (url, _captured) = capture_server(StatusCode::OK).await;
-    let (server, _audit, _dir, _) = local_context(webhook_only(&url));
+    let (server, _audit, _dir) = local_context(webhook_only(&url));
     let approval = server.approval_router().unwrap();
     let response = approval
         .oneshot(
@@ -463,6 +465,6 @@ async fn approval_listener_is_separate_from_mcp_routes() {
 
 #[test]
 fn local_context_has_executor_config() {
-    let (server, _audit, _dir, _) = local_context(NotificationConfig::default());
+    let (server, _audit, _dir) = local_context(NotificationConfig::default());
     assert!(server.metrics_text().contains("proxyd_cmd_build_info"));
 }

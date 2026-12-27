@@ -18,9 +18,13 @@ pub struct Config {
     #[serde(default)]
     pub metrics_listen: String,
 
-    /// Provider selection and provider-specific settings.
+    /// Named approval tiers keyed by tier name.
     #[serde(default)]
-    pub providers: ProvidersConfig,
+    pub tiers: BTreeMap<String, ApprovalTierConfig>,
+
+    /// Default approval tier for agents without an explicit tier.
+    #[serde(default)]
+    pub default_tier: String,
 
     /// TLS certificate file for the listener.
     #[serde(default)]
@@ -73,21 +77,35 @@ impl Config {
             &self.metrics_listen
         }
     }
+
+    /// Return the configured default approval tier name.
+    pub fn effective_default_tier(&self) -> &str {
+        let name = self.default_tier.trim();
+        if name.is_empty() {
+            "local"
+        } else {
+            name
+        }
+    }
 }
 
-/// Provider selection and opaque provider settings.
+/// One named approval tier and its provider pair.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ProvidersConfig {
-    /// Approval and policy provider name.
+pub struct ApprovalTierConfig {
+    /// Operator-visible purpose shown on the review page.
+    #[serde(default)]
+    pub purpose: String,
+
+    /// Approval and policy provider adapter name.
     #[serde(default)]
     pub approval: String,
 
-    /// Credential provider name.
+    /// Credential provider adapter name. Empty when the tier has no credentials.
     #[serde(default)]
     pub credential: String,
 
-    /// Provider settings by provider name.
+    /// Opaque provider settings keyed by provider adapter name.
     #[serde(default)]
     pub settings: BTreeMap<String, Value>,
 }
@@ -111,6 +129,10 @@ pub struct AgentConfig {
     /// File holding the OpenBao enrollment token.
     #[serde(default)]
     pub enrollment_token_file: String,
+
+    /// Approval tier selected by the master for this agent.
+    #[serde(default)]
+    pub approval_tier: String,
 
     /// Scopes this agent may request.
     #[serde(default)]
@@ -145,6 +167,16 @@ impl AgentConfig {
             6
         } else {
             self.rate_per_minute as u64
+        }
+    }
+
+    /// Return the configured tier name, or the master default when empty.
+    pub fn effective_approval_tier<'a>(&'a self, cfg: &'a Config) -> &'a str {
+        let name = self.approval_tier.trim();
+        if name.is_empty() {
+            cfg.effective_default_tier()
+        } else {
+            name
         }
     }
 }

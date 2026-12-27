@@ -10,7 +10,7 @@ use crate::audit::AuditSink;
 use crate::config::load_config;
 use crate::server::Server;
 
-use super::support::{hash_hex, openbao_providers, MemoryAudit};
+use super::support::{hash_hex, openbao_tiers, MemoryAudit};
 
 fn json_str(value: &str) -> String {
     serde_json::to_string(value).unwrap()
@@ -18,7 +18,7 @@ fn json_str(value: &str) -> String {
 
 fn write_perm_config(dir: &Path, extra: &str, token_path: &str) -> PathBuf {
     let raw = format!(
-        r#"{{"providers":{{"approval":"openbao","credential":"openbao","settings":{{"openbao":{{"bao_addr":"https://bao.mesh.example:8200"}}}}}},"agents":[{{"name":"bot-a","credential_sha256":{},"enrollment_token_file":{}}}]{} }}"#,
+        r#"{{"default_tier":"remote","tiers":{{"remote":{{"purpose":"External policy approval","approval":"openbao","credential":"openbao","settings":{{"openbao":{{"bao_addr":"https://bao.mesh.example:8200"}}}}}}}},"agents":[{{"name":"bot-a","credential_sha256":{},"enrollment_token_file":{},"approval_tier":"remote"}}]{} }}"#,
         json_str(&"ab".repeat(32)),
         json_str(token_path),
         extra
@@ -37,7 +37,8 @@ fn proxy_cfg(listen: &str) -> Config {
     Config {
         listen: listen.to_string(),
         metrics_listen: String::new(),
-        providers: openbao_providers("https://bao.mesh.example:8200"),
+        tiers: openbao_tiers("https://bao.mesh.example:8200"),
+        default_tier: "remote".to_string(),
         agents: vec![AgentConfig {
             name: "bot-a".to_string(),
             credential_sha256: hash_hex("cred-a"),
@@ -165,7 +166,8 @@ fn new_server_rejects_invalid_agent_label_name() {
 #[test]
 fn duplicate_credentials_rejected() {
     let cfg = Config {
-        providers: openbao_providers("https://bao.mesh.example:8200"),
+        tiers: openbao_tiers("https://bao.mesh.example:8200"),
+        default_tier: "remote".to_string(),
         agents: vec![
             AgentConfig {
                 name: "bot-a".to_string(),
@@ -188,7 +190,8 @@ fn duplicate_credentials_rejected() {
 #[test]
 fn new_server_rejects_bad_allowed_paths() {
     let build = |paths: BTreeMap<String, Vec<String>>| Config {
-        providers: openbao_providers("http://127.0.0.1:1"),
+        tiers: openbao_tiers("http://127.0.0.1:1"),
+        default_tier: "remote".to_string(),
         agents: vec![AgentConfig {
             name: "bot-a".to_string(),
             credential_sha256: hash_hex("cred-a"),

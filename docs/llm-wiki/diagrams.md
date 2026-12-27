@@ -26,6 +26,53 @@ sequenceDiagram
   M-->>A: secret data only
 ```
 
+## Agent-scoped approval tiers
+
+```mermaid
+flowchart LR
+  A1[Agent bot-local] -->|approval_tier local| T1[local tier]
+  A2[Agent bot-secret] -->|approval_tier remote| T2[remote tier]
+  T1 --> P1[local approval provider]
+  T1 --> C1[no credential provider]
+  T2 --> P2[openbao approval provider]
+  T2 --> C2[openbao credential provider]
+  A1 --> M[proxyd-cmd master]
+  A2 --> M
+  M -->|bound tier| T1
+  M -->|bound tier| T2
+```
+
+## Local tier review flow
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant M as proxyd-cmd master
+  participant S as In-memory approval store
+  participant N as Notifier chain
+  participant H as Human approver
+  participant T as Target HTTPS host
+  A->>M: request_approval(scope, path, reason, claims)
+  M->>S: Create pending record with capability tokens
+  M->>N: Send tier, purpose, review URL, and actions
+  N-->>H: NTFY or webhook prompt
+  H->>M: GET /approval/{id}?token={view_token}
+  S-->>H: Escaped review page with tier and purpose
+  H->>M: POST /approval/{id}/decision
+  M->>S: Record one decision
+  A->>M: poll_approval(handle)
+  M->>S: Poll with poll_token
+  S-->>M: status and approved grant
+  A->>M: execute(handle)
+  M->>T: One typed curl request
+  T-->>M: Bounded output
+  M-->>A: Bounded result without credentials
+```
+
+The local tier has no credential provider.
+`read_secret` fails on a local tier.
+See [approval-tiers.md](../approval-tiers.md) for the full local tier notes.
+
 ## Planned proxyd-cmd and one-shot minion flow
 
 ```mermaid
@@ -70,8 +117,10 @@ sequenceDiagram
 
 - The current executor runs inside the master process.
 - The minion Job manifest is a template only in the current tree.
-- The OpenBao plugin is one optional approval and policy provider.
-- The core needs one approval provider and one credential provider.
+- The OpenBao plugin is one optional remote approval and policy provider.
+- The master selects one named tier for each agent.
+- Each tier pairs one approval provider with a strict credential provider.
+- The local tier has no credential provider and cannot resolve secrets.
 - The master holds approved tokens and target credentials.
 - The minion gets one task and one short-lived credential.
 - Output logging follows the scope policy. The default is metadata only.

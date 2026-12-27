@@ -16,11 +16,13 @@ use subtle::ConstantTimeEq;
 
 use crate::approval::ApprovalUi;
 use crate::audit::{AuditLogger, AuditSink};
-use crate::config::{check_listener_tls, validate_agents, validate_approval, validate_executors};
+use crate::config::{
+    check_listener_tls, validate_agents, validate_approval, validate_executors, validate_tiers,
+};
 use crate::error::{AppError, AppResult};
 use crate::executor::{validate_curl_url, CommandExecutor, CurlExecutor, ExecuteRequest};
 use crate::metrics::Metrics;
-use crate::providers::{self, Providers};
+use crate::providers::{self, Providers, TierRuntime};
 
 /// Time after approval expiry when a handle remains open for collection.
 pub(crate) const HANDLE_COLLECT_GRACE: Duration = Duration::from_secs(5 * 60);
@@ -60,14 +62,16 @@ struct AgentState {
 pub(crate) struct AgentRuntime {
     pub(crate) cfg: AgentConfig,
     pub(crate) cred_hash: [u8; 32],
+    pub(crate) tier: Arc<TierRuntime>,
     state: Mutex<AgentState>,
 }
 
 impl AgentRuntime {
-    fn new(cfg: AgentConfig, cred_hash: [u8; 32]) -> Self {
+    fn new(cfg: AgentConfig, cred_hash: [u8; 32], tier: Arc<TierRuntime>) -> Self {
         Self {
             cfg,
             cred_hash,
+            tier,
             state: Mutex::new(AgentState::default()),
         }
     }
@@ -140,8 +144,6 @@ pub struct Server {
     pub(crate) agents: BTreeMap<String, Arc<AgentRuntime>>,
     pub(crate) handles: Mutex<HashMap<String, HandleEntry>>,
     pub(crate) clock: Arc<dyn Clock>,
-    pub(crate) approval: Arc<dyn ApprovalProvider>,
-    pub(crate) credentials: Arc<dyn CredentialProvider>,
     audit: AuditLogger,
     metrics: Metrics,
     executors: BTreeMap<String, ExecutorConfig>,
@@ -217,16 +219,8 @@ impl Server {
         credential: Arc<dyn CredentialProvider>,
     ) -> AppResult<Self> {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-        Self::new_with_providers_and_clock(
-            cfg,
-            audit,
-            clock,
-            Providers {
-                approval,
-                credential,
-                approval_ui: None,
-            },
-        )
+        let providers = providers::injected(&cfg, approval, credential);
+        Self::new_with_providers_and_clock(cfg, audit, clock, providers)
     }
 
     pub(crate) fn new_with_providers_and_clock(
@@ -262,14 +256,13 @@ impl Server {
         providers: Providers,
         executor: Arc<dyn CommandExecutor>,
     ) -> AppResult<Self> {
-        providers::validate_selection(&cfg)?;
+        validate_tiers(&cfg)?;
         check_listener_tls(&cfg)?;
         validate_agents(&cfg)?;
         validate_executors(&cfg.executors)?;
         validate_approval(&cfg)?;
-        let approval = providers.approval;
-        let credentials = providers.credential;
         let approval_ui = providers.approval_ui;
+        let tiers = providers.tiers;
         let executors = cfg.executors.clone();
 
         let mut agents = BTreeMap::new();
@@ -289,9 +282,16 @@ impl Server {
                 )));
             }
             seen_credentials.insert(cred_hash, agent_cfg.name.clone());
+            let tier_name = agent_cfg.effective_approval_tier(&cfg);
+            let Some(tier) = tiers.get(tier_name).cloned() else {
+                return Err(AppError::Message(format!(
+                    "agent {:?} approval_tier {tier_name:?} is not a built tier",
+                    agent_cfg.name
+                )));
+            };
             agents.insert(
                 agent_cfg.name.clone(),
-                Arc::new(AgentRuntime::new(agent_cfg.clone(), cred_hash)),
+                Arc::new(AgentRuntime::new(agent_cfg.clone(), cred_hash, tier)),
             );
         }
 
@@ -299,8 +299,6 @@ impl Server {
             agents,
             handles: Mutex::new(HashMap::new()),
             clock,
-            approval,
-            credentials,
             audit: AuditLogger::new(audit),
             metrics: Metrics::new(),
             executors,
@@ -344,8 +342,11 @@ impl Server {
         status: &str,
     ) {
         let name = agent.map(|item| item.cfg.name.as_str()).unwrap_or("");
+        let tier = agent
+            .map(|item| item.tier.name.as_str())
+            .unwrap_or_default();
         self.metrics.audit_event(event, status);
-        self.audit.log(event, name, scope, handle, status);
+        self.audit.log(event, tier, name, scope, handle, status);
     }
 
     /// Record one MCP request.
@@ -486,7 +487,7 @@ impl Server {
                 .filter(|value| *value > 0.0)
                 .map(|value| value as u64),
         };
-        let start = match self.approval.request_approval(request).await {
+        let start = match agent.tier.approval.request_approval(request).await {
             Ok(start) => start,
             Err(_) => {
                 agent.release();
@@ -578,7 +579,11 @@ impl Server {
             } => (request_id, poll_token),
         };
 
-        let poll_result = self.approval.poll_approval(&request_id, &poll_token).await;
+        let poll_result = agent
+            .tier
+            .approval
+            .poll_approval(&request_id, &poll_token)
+            .await;
         let (outcome, release_slot) = {
             let mut handles = lock(&self.handles);
             let Some(entry) = handles.get_mut(handle) else {
@@ -821,6 +826,16 @@ impl Server {
             };
             (grant, entry.claims.clone())
         };
+        let Some(credentials) = agent.tier.credential.as_ref() else {
+            self.audit_log(
+                "read_secret_refused",
+                Some(agent),
+                &scope,
+                handle,
+                "no_credential_provider",
+            );
+            return Err("read secret failed".to_string());
+        };
         let request = CredentialRequest {
             grant,
             scope: scope.clone(),
@@ -828,7 +843,7 @@ impl Server {
             claims,
         };
 
-        match self.credentials.resolve_credential(request).await {
+        match credentials.resolve_credential(request).await {
             Ok(credential) => {
                 self.audit_log("read_secret", Some(agent), &scope, handle, "ok");
                 Ok(json!({"data": credential.into_value()}))
