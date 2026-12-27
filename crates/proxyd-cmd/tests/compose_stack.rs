@@ -143,6 +143,10 @@ fn compose_stack_files_match_the_contract() {
         cmd_image.contains("pkgs.openssh"),
         "cmd image must include openssh"
     );
+    assert!(
+        cmd_image.contains("pkgs.dockerTools.fakeNss"),
+        "cmd image must include a nobody passwd entry"
+    );
     let auditor_image = flake
         .split("proxyd-auditor-image = pkgs.dockerTools.buildLayeredImage {")
         .nth(1)
@@ -155,6 +159,10 @@ fn compose_stack_files_match_the_contract() {
     assert!(
         auditor_image.contains("pkgs.openssh"),
         "auditor image must include openssh"
+    );
+    assert!(
+        auditor_image.contains("pkgs.dockerTools.fakeNss"),
+        "auditor image must include a nobody passwd entry"
     );
     assert!(flake.contains("nativeCheckInputs"));
     assert_eq!(

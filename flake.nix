@@ -84,6 +84,7 @@
               pkgs.cacert
               pkgs.curl
               pkgs.openssh
+              pkgs.dockerTools.fakeNss
             ];
             config = {
               Entrypoint = [ "/bin/proxyd-cmd" ];
@@ -103,6 +104,7 @@
               pkgs.cacert
               pkgs.curl
               pkgs.openssh
+              pkgs.dockerTools.fakeNss
             ];
             config = {
               Entrypoint = [ "/bin/proxyd-auditor" ];
