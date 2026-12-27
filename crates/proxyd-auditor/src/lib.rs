@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -21,11 +21,19 @@ mod metrics;
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_LOG_ENTRIES: usize = 256;
 const EXPIRES_SECONDS: u64 = 45;
+const SSH_CREDENTIAL_PATH: &str = "secret/ssh/proxyd";
+
+#[derive(Clone)]
+struct SshKey {
+    private_key: String,
+    public_key: String,
+}
 
 /// Logging OpenBao provider test service.
 #[derive(Clone)]
 pub struct ProxydAuditor {
     state: Arc<Mutex<AuditorState>>,
+    ssh_key: Arc<Mutex<Option<SshKey>>>,
     mirror_stdout: bool,
     metrics: Arc<metrics::AuditorMetrics>,
 }
@@ -71,6 +79,7 @@ impl ProxydAuditor {
     pub fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(AuditorState::default())),
+            ssh_key: Arc::new(Mutex::new(None)),
             mirror_stdout: false,
             metrics: Arc::new(metrics::AuditorMetrics::new()),
         }
@@ -87,11 +96,50 @@ impl ProxydAuditor {
         Router::new()
             .route("/healthz", get(healthz))
             .route("/requests", get(handle_requests))
+            .route("/ssh-public-key", get(handle_ssh_public_key))
             .route("/v1/auth/approval/login", post(handle_login))
             .route("/v1/auth/approval/poll", post(handle_poll))
             .route("/v1/secret/{*path}", get(handle_secret))
             .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
             .with_state(self.clone())
+    }
+
+    fn ensure_ssh_key(&self) -> Option<SshKey> {
+        let mut guard = lock(&self.ssh_key);
+        if let Some(key) = guard.as_ref() {
+            return Some(key.clone());
+        }
+        let dir = tempfile::Builder::new()
+            .prefix("proxyd-auditor-ssh-")
+            .tempdir()
+            .ok()?;
+        let key_path = dir.path().join("id_ed25519");
+        let public_path = dir.path().join("id_ed25519.pub");
+        let status = std::process::Command::new("ssh-keygen")
+            .args([
+                "-q",
+                "-t",
+                "ed25519",
+                "-N",
+                "",
+                "-C",
+                "proxyd-auditor",
+                "-f",
+            ])
+            .arg(&key_path)
+            .status()
+            .ok()?;
+        if !status.success() {
+            return None;
+        }
+        let private_key = std::fs::read_to_string(&key_path).ok()?;
+        let public_key = std::fs::read_to_string(&public_path).ok()?;
+        let key = SshKey {
+            private_key,
+            public_key: public_key.trim().to_string(),
+        };
+        *guard = Some(key.clone());
+        Some(key)
     }
 
     /// Build the private metrics router.
@@ -126,6 +174,17 @@ async fn healthz() -> &'static str {
 
 async fn handle_requests(State(auditor): State<ProxydAuditor>) -> Json<Value> {
     Json(json!({"requests": auditor.snapshot()}))
+}
+
+async fn handle_ssh_public_key(State(auditor): State<ProxydAuditor>) -> Response {
+    let Some(key) = auditor.ensure_ssh_key() else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "ssh key unavailable\n").into_response();
+    };
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        format!("{}\n", key.public_key),
+    )
+        .into_response()
 }
 
 async fn handle_login(State(auditor): State<ProxydAuditor>, body: Bytes) -> Response {
@@ -295,6 +354,22 @@ async fn handle_secret(
     if !path_valid {
         auditor.metrics.request("secret", "bad_request");
         return bad_request("invalid secret path");
+    }
+    if full_path == SSH_CREDENTIAL_PATH {
+        let Some(key) = auditor.ensure_ssh_key() else {
+            auditor.metrics.request("secret", "error");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "ssh key unavailable").into_response();
+        };
+        auditor.metrics.request("secret", "ok");
+        return Json(json!({
+            "data": {
+                "data": {
+                    "path": full_path,
+                    "private_key": key.private_key
+                }
+            }
+        }))
+        .into_response();
     }
     auditor.metrics.request("secret", "ok");
     Json(json!({

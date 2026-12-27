@@ -1,6 +1,6 @@
 use axum::body::Bytes;
 use axum::extract::State;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::{handle_login, ProxydAuditor};
 
@@ -33,4 +33,76 @@ async fn request_records_have_loki_fields_and_no_secret_text() {
     ] {
         assert!(!text.contains(secret), "record leaked {secret}: {text}");
     }
+}
+
+#[tokio::test]
+async fn ssh_public_key_and_credential_use_one_provider_key() {
+    let auditor = ProxydAuditor::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = auditor.router();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let base = format!("http://{addr}");
+
+    let public_key = client
+        .get(format!("{base}/ssh-public-key"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(public_key.status(), reqwest::StatusCode::OK);
+    let public_key = public_key.text().await.unwrap();
+    assert!(public_key.starts_with("ssh-ed25519 "), "{public_key}");
+
+    let login = client
+        .post(format!("{base}/v1/auth/approval/login"))
+        .json(&json!({
+            "agent_id": "bot-a",
+            "agent_token": "enroll-a",
+            "scope": "ssh",
+            "reason": "ssh test",
+            "claims": {"path": "ssh/opencode00"}
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let request_id = login["data"]["request_id"].as_str().unwrap();
+    let poll_token = login["data"]["poll_token"].as_str().unwrap();
+    let poll = client
+        .post(format!("{base}/v1/auth/approval/poll"))
+        .json(&json!({"request_id": request_id, "poll_token": poll_token}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let grant = poll["auth"]["client_token"].as_str().unwrap();
+
+    let secret = client
+        .get(format!("{base}/v1/secret/ssh/proxyd"))
+        .header("X-Vault-Token", grant)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(secret.status(), reqwest::StatusCode::OK);
+    let secret = secret.json::<Value>().await.unwrap();
+    let private_key = secret["data"]["data"]["private_key"].as_str().unwrap();
+    assert!(
+        private_key.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"),
+        "missing private key"
+    );
+
+    let text = serde_json::to_string(&auditor.snapshot()).unwrap();
+    assert!(!text.contains("OPENSSH PRIVATE KEY"));
+    assert!(!text.contains(grant));
 }

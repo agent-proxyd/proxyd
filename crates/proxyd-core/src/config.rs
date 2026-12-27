@@ -301,6 +301,18 @@ pub struct ExecutorConfig {
     #[serde(default)]
     pub allow_http: bool,
 
+    /// Allowed SSH user names for ssh executors.
+    #[serde(default)]
+    pub allowed_users: Vec<String>,
+
+    /// Known hosts file for ssh executors.
+    #[serde(default)]
+    pub known_hosts_file: String,
+
+    /// Credential provider path for ssh executors.
+    #[serde(default)]
+    pub credential_path: String,
+
     /// Maximum wall-clock seconds.
     #[serde(default)]
     pub timeout_seconds: i64,

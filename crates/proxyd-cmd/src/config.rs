@@ -4,8 +4,9 @@ use std::net::IpAddr;
 use std::path::Path;
 
 use proxyd_core::{
-    is_valid_label_value, is_valid_scope, validate_allowed_read_path, validate_label_value,
-    ApprovalTierConfig, Config, ExecutorConfig, MAX_OUTPUT_BYTES_LIMIT, MAX_TIMEOUT_SECONDS,
+    is_valid_label_value, is_valid_scope, path_denied, path_under_prefix,
+    validate_allowed_read_path, validate_label_value, validate_secret_path, ApprovalTierConfig,
+    Config, ExecutorConfig, MAX_OUTPUT_BYTES_LIMIT, MAX_TIMEOUT_SECONDS,
 };
 
 use crate::error::{AppError, AppResult};
@@ -85,6 +86,11 @@ pub fn load_config(path: &Path) -> AppResult<Config> {
     ] {
         if !token_file.is_empty() {
             check_secret_file(Path::new(token_file))?;
+        }
+    }
+    for executor in cfg.executors.values() {
+        if executor.kind == "ssh" && !executor.known_hosts_file.is_empty() {
+            check_trusted_file(Path::new(&executor.known_hosts_file))?;
         }
     }
     Ok(cfg)
@@ -365,7 +371,7 @@ pub(crate) fn validate_executors(executors: &BTreeMap<String, ExecutorConfig>) -
                 "executor scope {scope:?} is not a valid scope"
             )));
         }
-        if executor.kind != "curl" {
+        if !matches!(executor.kind.as_str(), "curl" | "ssh") {
             return Err(AppError::Message(format!(
                 "executor scope {scope:?} has unknown kind {:?}",
                 executor.kind
@@ -383,6 +389,58 @@ pub(crate) fn validate_executors(executors: &BTreeMap<String, ExecutorConfig>) -
                 )));
             }
         }
+        match executor.kind.as_str() {
+            "curl" => {
+                if !executor.allowed_users.is_empty()
+                    || !executor.known_hosts_file.is_empty()
+                    || !executor.credential_path.is_empty()
+                {
+                    return Err(AppError::Message(format!(
+                        "curl executor scope {scope:?} must not set ssh options"
+                    )));
+                }
+            }
+            "ssh" => {
+                if executor.allow_http {
+                    return Err(AppError::Message(format!(
+                        "ssh executor scope {scope:?} does not support allow_http"
+                    )));
+                }
+                if executor.allowed_users.is_empty() {
+                    return Err(AppError::Message(format!(
+                        "ssh executor scope {scope:?} needs at least one allowed user"
+                    )));
+                }
+                for user in &executor.allowed_users {
+                    if !valid_ssh_user(user) {
+                        return Err(AppError::Message(format!(
+                            "ssh executor scope {scope:?} has invalid allowed user {user:?}"
+                        )));
+                    }
+                }
+                if executor.known_hosts_file.is_empty()
+                    || executor.known_hosts_file.len() > 512
+                    || !Path::new(&executor.known_hosts_file).is_absolute()
+                    || executor
+                        .known_hosts_file
+                        .chars()
+                        .any(|ch| ch.is_control() || ch.is_whitespace())
+                {
+                    return Err(AppError::Message(format!(
+                        "ssh executor scope {scope:?} needs an absolute known_hosts_file"
+                    )));
+                }
+                if executor.credential_path.is_empty()
+                    || validate_secret_path(&executor.credential_path).is_err()
+                    || path_denied(&executor.credential_path)
+                {
+                    return Err(AppError::Message(format!(
+                        "ssh executor scope {scope:?} has an invalid credential_path"
+                    )));
+                }
+            }
+            _ => {}
+        }
         if executor.timeout_seconds > MAX_TIMEOUT_SECONDS as i64 {
             return Err(AppError::Message(format!(
                 "executor scope {scope:?} timeout_seconds is too large"
@@ -397,6 +455,16 @@ pub(crate) fn validate_executors(executors: &BTreeMap<String, ExecutorConfig>) -
         }
     }
     Ok(())
+}
+
+fn valid_ssh_user(user: &str) -> bool {
+    let mut bytes = user.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    user.len() <= 32
+        && (first.is_ascii_alphanumeric() || first == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
 }
 
 fn valid_executor_host(host: &str) -> bool {
@@ -450,6 +518,18 @@ pub fn validate_agents(cfg: &Config) -> AppResult<()> {
                     "agent {:?} allowed_paths names scope {:?} that is not in allowed_scopes",
                     agent.name, scope
                 )));
+            }
+            if let Some(executor) = cfg.executors.get(scope) {
+                if !executor.credential_path.is_empty()
+                    && paths
+                        .iter()
+                        .any(|prefix| path_under_prefix(&executor.credential_path, prefix))
+                {
+                    return Err(AppError::Message(format!(
+                        "agent {:?} allowed_paths scope {:?} must not cover executor credential_path",
+                        agent.name, scope
+                    )));
+                }
             }
             for prefix in paths {
                 validate_allowed_read_path(prefix).map_err(|err| {

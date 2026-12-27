@@ -1,12 +1,17 @@
 //! Typed command execution for approved handles.
 
+use std::collections::BTreeMap;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use proxyd_core::{ExecutorConfig, MinionResult, MinionTask, TaskStatus, TASK_VERSION};
+use proxyd_core::{
+    ExecutorConfig, MinionResult, MinionTask, TargetCredential, TaskStatus, TASK_VERSION,
+};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
+
+use crate::ssh;
 
 const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const CA_BUNDLE_PATHS: [&str; 2] = [
@@ -24,8 +29,12 @@ pub(crate) struct ExecuteRequest {
     pub agent: String,
     /// Approved scope.
     pub scope: String,
-    /// Approved HTTPS URL.
+    /// Approved URL for curl executors.
     pub url: String,
+    /// Approved claims for typed executors.
+    pub claims: BTreeMap<String, String>,
+    /// Approved provider credential for SSH executors.
+    pub credential: Option<TargetCredential>,
 }
 
 /// Command executor interface.
@@ -33,6 +42,92 @@ pub(crate) struct ExecuteRequest {
 pub(crate) trait CommandExecutor: Send + Sync {
     /// Run one approved executed request.
     async fn execute(&self, config: &ExecutorConfig, request: &ExecuteRequest) -> MinionResult;
+}
+
+/// Local executor that dispatches by configured executor kind.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct MasterExecutor;
+
+#[async_trait]
+impl CommandExecutor for MasterExecutor {
+    async fn execute(&self, config: &ExecutorConfig, request: &ExecuteRequest) -> MinionResult {
+        match config.kind.as_str() {
+            "curl" => CurlExecutor.execute(config, request).await,
+            "ssh" => SshExecutor.execute(config, request).await,
+            _ => MinionResult::rejected(&request.request_id, "executor kind is not supported"),
+        }
+    }
+}
+
+/// Local SSH executor for the alpha master process.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct SshExecutor;
+
+#[async_trait]
+impl CommandExecutor for SshExecutor {
+    async fn execute(&self, config: &ExecutorConfig, request: &ExecuteRequest) -> MinionResult {
+        let Ok(target) = ssh::validate_ssh_request(config, &request.claims) else {
+            return MinionResult::rejected(&request.request_id, "ssh request is not allowed");
+        };
+        let Some(credential) = request.credential.as_ref() else {
+            return MinionResult::rejected(&request.request_id, "ssh credential is missing");
+        };
+        let Some(private_key) = ssh::ssh_private_key(credential) else {
+            return MinionResult::rejected(&request.request_id, "ssh credential is not valid");
+        };
+        let key_file = match tempfile::Builder::new()
+            .prefix("proxyd-ssh-key-")
+            .tempfile()
+        {
+            Ok(file) => file,
+            Err(_) => return failed_result(&request.request_id, "command could not start"),
+        };
+        if std::fs::write(key_file.path(), private_key.as_bytes()).is_err() {
+            return failed_result(&request.request_id, "command could not start");
+        }
+        let timeout_seconds = config.effective_timeout_seconds();
+        let argv = ssh::ssh_argv(config, &target, &key_file.path().to_string_lossy());
+        let mut env = BTreeMap::new();
+        let path = std::env::var("PATH").unwrap_or_else(|_| DEFAULT_PATH.to_string());
+        if path.len() <= 4096 {
+            env.insert("PATH".to_string(), path);
+        }
+        let task = MinionTask {
+            version: TASK_VERSION,
+            request_id: request.request_id.clone(),
+            agent: request.agent.clone(),
+            scope: request.scope.clone(),
+            kind: "ssh".to_string(),
+            argv,
+            cwd: None,
+            stdin: None,
+            env,
+            timeout_seconds,
+            max_stdout_bytes: config.effective_max_stdout_bytes(),
+            max_stderr_bytes: config.effective_max_stderr_bytes(),
+        };
+        if let Err(err) = task.validate() {
+            return MinionResult::rejected(&request.request_id, err.to_string());
+        }
+        let result = run_local_task(&task).await;
+        drop(key_file);
+        result
+    }
+}
+
+fn failed_result(request_id: &str, error: &str) -> MinionResult {
+    MinionResult {
+        version: TASK_VERSION,
+        request_id: request_id.to_string(),
+        status: TaskStatus::Failed,
+        exit_code: None,
+        stdout: String::new(),
+        stderr: String::new(),
+        stdout_truncated: false,
+        stderr_truncated: false,
+        duration_ms: 0,
+        error: Some(error.to_string()),
+    }
 }
 
 /// Local curl executor for the alpha master process.
@@ -349,6 +444,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn streaming_output_of_unknown_size_is_bounded() {
+        let task = MinionTask {
+            version: TASK_VERSION,
+            request_id: "req-stream".to_string(),
+            agent: "bot-a".to_string(),
+            scope: "ssh".to_string(),
+            kind: "ssh".to_string(),
+            argv: vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                "while :; do printf '%0100d' 123; done".to_string(),
+            ],
+            cwd: None,
+            stdin: None,
+            env: BTreeMap::new(),
+            timeout_seconds: 1,
+            max_stdout_bytes: 64,
+            max_stderr_bytes: 64,
+        };
+        let result = run_local_task(&task).await;
+        assert_eq!(result.status, TaskStatus::TimedOut);
+        assert_eq!(result.stdout.len(), 64);
+        assert!(result.stdout_truncated);
+    }
+
+    #[tokio::test]
     async fn curl_executor_runs_allowed_http_only_when_enabled() {
         use std::time::Duration;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -381,11 +502,16 @@ mod tests {
             agent: "bot-a".to_string(),
             scope: "prometheus".to_string(),
             url: url.clone(),
+            claims: BTreeMap::new(),
+            credential: None,
         };
         let allowed = ExecutorConfig {
             kind: "curl".to_string(),
             allowed_hosts: vec![addr.to_string()],
             allow_http: true,
+            allowed_users: Vec::new(),
+            known_hosts_file: String::new(),
+            credential_path: String::new(),
             timeout_seconds: 5,
             max_stdout_bytes: 1024,
             max_stderr_bytes: 1024,

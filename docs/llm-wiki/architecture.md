@@ -16,10 +16,13 @@ The Rust workspace holds these crates:
 The master speaks MCP over HTTP and stdio.
 It maps one bearer credential to one enrolled agent.
 The MCP tools are `request_approval`, `poll_approval`, `read_secret`, and `execute`.
-The alpha `execute` tool runs one configured typed curl request for an approved handle.
-The URL comes from the approved `url` claim and must match an allowed authority.
+The alpha `execute` tool runs one configured typed curl or ssh request for an approved handle.
+A curl URL comes from the approved `url` claim and must match an allowed authority.
 HTTPS is the default.
 Plain HTTP needs executor `allow_http` true and a matching `host:port` authority.
+An ssh request uses approved `host`, `user`, and `command` claims.
+The ssh key comes from the bound tier credential provider and goes to a short-lived private file.
+SSH output streams to bounded readers for unknown total size.
 The `local` approval provider owns pending requests, a review page, and NTFY/webhook notifications.
 The approval listener is separate from the MCP and metrics listeners.
 The config defines named approval tiers with a purpose and a strict provider pair.
@@ -116,7 +119,8 @@ The agent gets only the handle and the bounded result.
 | `crates/proxyd-cmd/src/config.rs` | Config file and secret permission checks. |
 | `crates/proxyd-cmd/src/serve.rs` | HTTP, TLS, and metrics serving. |
 | `crates/proxyd-cmd/src/audit.rs` | Structured audit lines. |
-| `crates/proxyd-cmd/src/executor.rs` | Typed curl executor for approved handles. |
+| `crates/proxyd-cmd/src/executor.rs` | Typed curl and ssh executors for approved handles. |
+| `crates/proxyd-cmd/src/ssh.rs` | SSH claim validation, argv construction, and key extraction. |
 | `crates/proxyd-cmd/src/logging.rs` | JSON service log lines. |
 | `crates/proxyd-cmd/src/metrics.rs` | Prometheus metrics and private router. |
 | `crates/proxyd-provider-openbao/src/lib.rs` | OpenBao settings, login, poll, and credential resolve client. |

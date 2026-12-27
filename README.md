@@ -20,7 +20,8 @@ The current alpha code has these limits:
 - The master speaks MCP only.
 - The default build includes the OpenBao remote provider. The built-in local provider has no credential provider.
 - The executor runs in the master process.
-- The master runs one configured typed curl executor for approved handles.
+- The master runs configured typed curl and ssh executors for approved handles.
+- The ssh executor resolves its key from the tier credential provider and streams bounded output.
 - The master has a local approval provider, a shared review page, and NTFY/webhook notifications.
 - The config defines named approval tiers with a purpose and a strict provider pair.
 - The master selects one tier for each agent. An agent cannot select its tier.

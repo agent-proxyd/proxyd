@@ -20,9 +20,10 @@ use crate::config::{
     check_listener_tls, validate_agents, validate_approval, validate_executors, validate_tiers,
 };
 use crate::error::{AppError, AppResult};
-use crate::executor::{validate_curl_url, CommandExecutor, CurlExecutor, ExecuteRequest};
+use crate::executor::{validate_curl_url, CommandExecutor, ExecuteRequest, MasterExecutor};
 use crate::metrics::Metrics;
 use crate::providers::{self, Providers, TierRuntime};
+use crate::ssh::validate_ssh_request;
 
 /// Time after approval expiry when a handle remains open for collection.
 pub(crate) const HANDLE_COLLECT_GRACE: Duration = Duration::from_secs(5 * 60);
@@ -234,7 +235,7 @@ impl Server {
             audit,
             clock,
             providers,
-            Arc::new(CurlExecutor),
+            Arc::new(MasterExecutor),
         )
     }
 
@@ -249,7 +250,7 @@ impl Server {
         Self::new_with_providers_and_clock_and_executor(cfg, audit, clock, providers, executor)
     }
 
-    fn new_with_providers_and_clock_and_executor(
+    pub(crate) fn new_with_providers_and_clock_and_executor(
         cfg: Config,
         audit: Arc<dyn AuditSink>,
         clock: Arc<dyn Clock>,
@@ -654,7 +655,7 @@ impl Server {
             );
             return Err("handle was already executed".to_string());
         }
-        let Some(config) = self.executors.get(&scope) else {
+        let Some(config) = self.executors.get(&scope).cloned() else {
             self.audit_log(
                 "execute_refused",
                 Some(agent),
@@ -664,25 +665,85 @@ impl Server {
             );
             return Err("no executor configured for this scope".to_string());
         };
-        let Some(url) = url_claim else {
-            self.audit_log(
-                "execute_refused",
-                Some(agent),
-                &scope,
-                handle,
-                "url_not_allowed",
-            );
-            return Err("url is not allowed".to_string());
-        };
-        if validate_curl_url(&url, &config.allowed_hosts, config.allow_http).is_err() {
-            self.audit_log(
-                "execute_refused",
-                Some(agent),
-                &scope,
-                handle,
-                "url_not_allowed",
-            );
-            return Err("url is not allowed".to_string());
+        let mut url = String::new();
+        let mut claims = BTreeMap::new();
+        let mut grant = None;
+        match config.kind.as_str() {
+            "curl" => {
+                let Some(url_claim) = url_claim else {
+                    self.audit_log(
+                        "execute_refused",
+                        Some(agent),
+                        &scope,
+                        handle,
+                        "url_not_allowed",
+                    );
+                    return Err("url is not allowed".to_string());
+                };
+                if validate_curl_url(&url_claim, &config.allowed_hosts, config.allow_http).is_err()
+                {
+                    self.audit_log(
+                        "execute_refused",
+                        Some(agent),
+                        &scope,
+                        handle,
+                        "url_not_allowed",
+                    );
+                    return Err("url is not allowed".to_string());
+                }
+                url = url_claim;
+            }
+            "ssh" => {
+                let (claims_value, grant_value) = {
+                    let handles = lock(&self.handles);
+                    let Some(entry) = handles.get(handle) else {
+                        return Err("handle not found".to_string());
+                    };
+                    (entry.claims.clone(), entry.grant.clone())
+                };
+                if validate_ssh_request(&config, &claims_value).is_err() {
+                    self.audit_log(
+                        "execute_refused",
+                        Some(agent),
+                        &scope,
+                        handle,
+                        "ssh_request_not_allowed",
+                    );
+                    return Err("ssh request is not allowed".to_string());
+                }
+                if agent.tier.credential.is_none() {
+                    self.audit_log(
+                        "execute_refused",
+                        Some(agent),
+                        &scope,
+                        handle,
+                        "no_credential_provider",
+                    );
+                    return Err("execute failed".to_string());
+                }
+                if grant_value.is_none() {
+                    self.audit_log(
+                        "execute_refused",
+                        Some(agent),
+                        &scope,
+                        handle,
+                        "missing_grant",
+                    );
+                    return Err("execute failed".to_string());
+                }
+                claims = claims_value;
+                grant = grant_value;
+            }
+            _ => {
+                self.audit_log(
+                    "execute_refused",
+                    Some(agent),
+                    &scope,
+                    handle,
+                    "executor_not_configured",
+                );
+                return Err("executor kind is not supported".to_string());
+            }
         }
         if !agent.allow(self.clock.now()) {
             self.audit_log(
@@ -734,13 +795,41 @@ impl Server {
             }
             entry.executed = true;
         }
+        let credential = if config.kind == "ssh" {
+            let Some(provider) = agent.tier.credential.as_ref() else {
+                agent.release();
+                return Err("execute failed".to_string());
+            };
+            let Some(grant) = grant else {
+                agent.release();
+                return Err("execute failed".to_string());
+            };
+            let credential_request = CredentialRequest {
+                grant,
+                scope: scope.clone(),
+                path: config.credential_path.clone(),
+                claims: claims.clone(),
+            };
+            match provider.resolve_credential(credential_request).await {
+                Ok(credential) => Some(credential),
+                Err(_) => {
+                    agent.release();
+                    self.audit_log("execute", Some(agent), &scope, handle, "credential_failed");
+                    return Err("execute failed".to_string());
+                }
+            }
+        } else {
+            None
+        };
         let request = ExecuteRequest {
             request_id: handle.to_string(),
             agent: agent.cfg.name.clone(),
             scope: scope.clone(),
             url,
+            claims,
+            credential,
         };
-        let result = self.executor.execute(config, &request).await;
+        let result = self.executor.execute(&config, &request).await;
         agent.release();
         let status_text = match result.status {
             TaskStatus::Success => "ok",

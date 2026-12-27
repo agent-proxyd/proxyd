@@ -18,9 +18,11 @@ The OCI image package is `.#proxyd-auditor-image`.
 - `GET /healthz` returns `ok`.
 - `GET /requests` returns the bounded request log.
 - `GET /metrics` returns Prometheus text format on the metrics listener.
+- `GET /ssh-public-key` returns the ephemeral test SSH public key.
 - `POST /v1/auth/approval/login` accepts one OpenBao approval login body.
 - `POST /v1/auth/approval/poll` returns an approved grant for a valid poll token.
 - `GET /v1/secret/{*path}` returns one demo secret value for an issued grant.
+- `GET /v1/secret/ssh/proxyd` returns the ephemeral test SSH private key for an issued grant.
 The main listener returns `404` for `/metrics`.
 
 ## Metrics
@@ -55,6 +57,10 @@ They never hold an agent token, poll token, grant, or secret value.
 
 The test-only OpenBao path is `secret/data/app`.
 The demo secret value is `proxyd-auditor`.
+The test SSH key is generated in the pod at first use.
+The public key is on `/ssh-public-key`.
+The private key goes only to the grant-authenticated credential path.
+The test key is not written to the request log.
 
 ## Limits
 

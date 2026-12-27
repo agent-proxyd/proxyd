@@ -86,19 +86,26 @@ A failed primary tries one configured fallback once.
 
 ## Execute
 
-The master runs approved typed curl requests in its process.
+The master runs approved typed curl and ssh commands in its process.
 Each execute call needs one approved handle for the same agent.
-The target URL comes from the approved `url` claim.
 The agent cannot change the target after approval.
+A curl target comes from the approved `url` claim.
 The URL must match a configured authority.
 An authority is a host name or `host:port`.
 HTTPS is the default.
 Plain HTTP needs `allow_http` true on the executor and a matching `host:port` authority.
 Use plain HTTP only on a private mesh.
 Curl runs without a shell and blocks redirects.
+An ssh target comes from the approved `host`, `user`, and `command` claims.
+The host must match `allowed_hosts` and the user must match `allowed_users`.
+The master resolves the SSH key from the bound tier credential provider.
+The agent allowed paths must not cover the ssh `credential_path`.
+The key goes to a private temporary file and is deleted after the command.
+The master runs ssh with strict host key checking, no password auth, no agent forwarding, no port forwarding, and no local command.
+Output streams to configured bounds for unknown total size.
 The command has bounded time and bounded stdout and stderr.
 The handle allows one execution.
-Audit records hold only event, agent, scope, handle, and status.
+Audit records hold only event, tier, agent, scope, handle, and status.
 Audit records never hold the URL, command text, output, or a credential.
 
 ## Metrics
@@ -117,6 +124,8 @@ Secret files have ownership and mode checks.
 The config file, its parent directory, and trusted files have ownership checks.
 Provider adapters validate their own settings and trusted files.
 Executor `allow_http` is false by default and permits plain HTTP only on allowed authorities.
+SSH `known_hosts_file` is checked as a trusted file at config load.
+SSH `credential_path` must not be under an agent allowed path.
 The listener needs TLS or mTLS when the path needs it.
 Plain HTTP needs a loopback listener or `allow_plain_http`.
 A non-loopback plain listener needs a mesh-only network and a network policy.
