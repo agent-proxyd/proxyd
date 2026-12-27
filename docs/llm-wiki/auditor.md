@@ -10,6 +10,10 @@ Do not use it as a real policy source.
 The default listener is `0.0.0.0:8080`.
 The default metrics listener is `127.0.0.1:9091`.
 Set `--metrics-listen` to change the metrics listener.
+Set `--agent-token-file` to require one configured enrollment token.
+When set, a login with a wrong or empty `agent_token` fails.
+The token hash is compared in constant time.
+Logs never hold the token value.
 The Nix package is `.#proxyd-auditor`.
 The OCI image package is `.#proxyd-auditor-image`.
 
