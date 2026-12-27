@@ -38,7 +38,7 @@ OpenBao also stays on the mesh only.
   Give only the approved handle.
   The approved `url` claim holds the command target.
   The scope must map to one executor in `executors`.
-  The URL must use HTTPS and match an allowed host.
+  The URL must match an allowed authority.
   The master runs curl without a shell.
   Redirects are blocked.
   One handle allows one execution.
@@ -243,9 +243,24 @@ Local process access is the gate in stdio mode.
 
 The `executors` section maps one scope to one typed executor.
 The only executor kind is `curl`.
-Set `allowed_hosts` to the allowed HTTPS host names.
+Set `allowed_hosts` to the allowed authorities.
+An authority is a host name or `host:port`.
 The URL must be in the approved `url` claim.
-The master refuses a missing host, a wrong host, or a non-HTTPS URL.
+HTTPS is the default.
+The master refuses a missing authority, a wrong host, a wrong port, or a non-HTTPS URL.
+Set `allow_http` true to accept plain HTTP for an allowed authority.
+Plain HTTP is for private mesh services only.
+The master adds HTTP to the curl protocol list only when `allow_http` is true.
+
+```json
+"prometheus": {
+  "kind": "curl",
+  "allowed_hosts": ["10.11.86.232:9090"],
+  "allow_http": true,
+  "timeout_seconds": 10
+}
+```
+
 The executor blocks redirects and never uses a shell.
 The executor passes the image CA bundle to curl.
 The timeout defaults to 15 seconds.

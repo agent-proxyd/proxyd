@@ -400,12 +400,27 @@ pub(crate) fn validate_executors(executors: &BTreeMap<String, ExecutorConfig>) -
 }
 
 fn valid_executor_host(host: &str) -> bool {
-    !host.is_empty()
-        && host.len() <= 253
-        && !host.starts_with('.')
-        && !host.ends_with('.')
-        && !host.contains("..")
-        && host.bytes().all(|byte| {
+    let (name, port) = match host.rsplit_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (host, None),
+    };
+    if let Some(port) = port {
+        if port.is_empty() || port.len() > 5 || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+            return false;
+        }
+        let Ok(number) = port.parse::<u16>() else {
+            return false;
+        };
+        if number == 0 {
+            return false;
+        }
+    }
+    !name.is_empty()
+        && name.len() <= 253
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && name.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
         })
 }

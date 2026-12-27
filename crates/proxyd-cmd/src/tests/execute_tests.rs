@@ -50,6 +50,7 @@ fn weather_executor(kind: &str, hosts: &[&str]) -> ExecutorConfig {
     ExecutorConfig {
         kind: kind.to_string(),
         allowed_hosts: hosts.iter().map(|host| (*host).to_string()).collect(),
+        allow_http: false,
         timeout_seconds: 15,
         max_stdout_bytes: 1024,
         max_stderr_bytes: 1024,
@@ -248,7 +249,10 @@ fn validate_curl_url_enforces_https_host_and_shape() {
         "https://WTTR.IN/London",
         "https://wttr.in/",
     ] {
-        assert!(validate_curl_url(good, &hosts).is_ok(), "refused {good}");
+        assert!(
+            validate_curl_url(good, &hosts, false).is_ok(),
+            "refused {good}"
+        );
     }
     for bad in [
         "http://wttr.in/London",
@@ -261,22 +265,66 @@ fn validate_curl_url_enforces_https_host_and_shape() {
         "https://wttr.in/Lon\ndon",
         "ftp://wttr.in/London",
     ] {
-        assert!(validate_curl_url(bad, &hosts).is_err(), "allowed {bad}");
+        assert!(
+            validate_curl_url(bad, &hosts, false).is_err(),
+            "allowed {bad}"
+        );
     }
 }
 
 #[test]
+fn validate_curl_url_allows_configured_http_authority() {
+    let hosts = vec!["10.11.86.232:9090".to_string(), "wttr.in".to_string()];
+    let prom = "http://10.11.86.232:9090/api/v1/query?query=up";
+    assert!(validate_curl_url(prom, &hosts, false).is_err());
+    assert!(validate_curl_url(prom, &hosts, true).is_ok());
+    assert!(validate_curl_url("http://wttr.in/London", &hosts, true).is_ok());
+    assert!(validate_curl_url("http://wttr.in/London", &hosts, false).is_err());
+    for bad in [
+        "http://10.11.86.232:9091/api/v1/query?query=up",
+        "http://10.11.86.232:9090@evil.in/api/v1/query",
+        "http://evil.in/api/v1/query",
+        "ftp://10.11.86.232:9090/api/v1/query",
+    ] {
+        assert!(
+            validate_curl_url(bad, &hosts, true).is_err(),
+            "allowed {bad}"
+        );
+    }
+    assert!(validate_curl_url(
+        "https://10.11.86.232:9090/api/v1/query?query=up",
+        &hosts,
+        false
+    )
+    .is_ok());
+}
+
+#[test]
 fn validate_executors_checks_kind_hosts_and_bounds() {
-    let good = BTreeMap::from([(
-        "weather".to_string(),
-        ExecutorConfig {
-            kind: "curl".to_string(),
-            allowed_hosts: vec!["wttr.in".to_string()],
-            timeout_seconds: 0,
-            max_stdout_bytes: 0,
-            max_stderr_bytes: 0,
-        },
-    )]);
+    let good = BTreeMap::from([
+        (
+            "weather".to_string(),
+            ExecutorConfig {
+                kind: "curl".to_string(),
+                allowed_hosts: vec!["wttr.in".to_string()],
+                allow_http: false,
+                timeout_seconds: 0,
+                max_stdout_bytes: 0,
+                max_stderr_bytes: 0,
+            },
+        ),
+        (
+            "prometheus".to_string(),
+            ExecutorConfig {
+                kind: "curl".to_string(),
+                allowed_hosts: vec!["10.11.86.232:9090".to_string()],
+                allow_http: true,
+                timeout_seconds: 10,
+                max_stdout_bytes: 16384,
+                max_stderr_bytes: 4096,
+            },
+        ),
+    ]);
     assert!(validate_executors(&good).is_ok());
 
     let bads = vec![
@@ -299,8 +347,28 @@ fn validate_executors_checks_kind_hosts_and_bounds() {
         ),
         (
             "weather",
-            "port host",
-            weather_executor("curl", &["wttr.in:443"]),
+            "port zero",
+            weather_executor("curl", &["wttr.in:0"]),
+        ),
+        (
+            "weather",
+            "port too large",
+            weather_executor("curl", &["wttr.in:65536"]),
+        ),
+        (
+            "weather",
+            "port not numeric",
+            weather_executor("curl", &["wttr.in:abc"]),
+        ),
+        (
+            "weather",
+            "port empty",
+            weather_executor("curl", &["wttr.in:"]),
+        ),
+        (
+            "weather",
+            "two ports",
+            weather_executor("curl", &["wttr.in:443:80"]),
         ),
         (
             "weather",

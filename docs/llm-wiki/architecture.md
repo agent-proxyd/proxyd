@@ -17,7 +17,9 @@ The master speaks MCP over HTTP and stdio.
 It maps one bearer credential to one enrolled agent.
 The MCP tools are `request_approval`, `poll_approval`, `read_secret`, and `execute`.
 The alpha `execute` tool runs one configured typed curl request for an approved handle.
-The URL comes from the approved `url` claim and must match an allowed HTTPS host.
+The URL comes from the approved `url` claim and must match an allowed authority.
+HTTPS is the default.
+Plain HTTP needs executor `allow_http` true and a matching `host:port` authority.
 The `local` approval provider owns pending requests, a review page, and NTFY/webhook notifications.
 The approval listener is separate from the MCP and metrics listeners.
 The config defines named approval tiers with a purpose and a strict provider pair.

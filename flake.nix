@@ -35,6 +35,7 @@
             cargoLock.lockFile = ./Cargo.lock;
             cargoBuildFlags = [ "--package" "proxyd-cmd" ];
             cargoTestFlags = [ "--workspace" ];
+            nativeCheckInputs = [ pkgs.curl ];
             meta = with pkgs.lib; {
               description = "Approval-gated command proxy daemon";
               homepage = "https://github.com/agent-proxyd/proxyd";
