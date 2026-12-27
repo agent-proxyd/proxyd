@@ -18,6 +18,7 @@ This repository is the Rust rewrite of the former `cmd-proxyd` Go baseline.
 The current alpha code has these limits:
 
 - The master speaks MCP only.
+- Agents authenticate with a bearer credential or a pinned client certificate hash.
 - The default build includes the OpenBao remote provider. The built-in local provider has no credential provider.
 - The executor runs in the master process.
 - The master runs configured typed curl and ssh executors for approved handles.

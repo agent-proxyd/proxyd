@@ -170,6 +170,15 @@ Plain HTTP also needs a network policy.
 Plain HTTP on a non-loopback address needs `allow_plain_http` true.
 A partial TLS config fails at start.
 
+An agent authenticates with either a bearer credential or a client certificate.
+Set `client_cert_sha256` to the hex SHA-256 of the DER client certificate.
+Certificate agents need `client_ca_file`, `tls_cert_file`, and `tls_key_file`.
+Do not set `credential_sha256` or `credential_file` on a certificate agent.
+Do not set `client_cert_sha256` on a bearer agent.
+Duplicate certificate hashes fail startup.
+The master compares the SHA-256 of the peer leaf certificate in constant time.
+Bearer authentication stays available for bearer agents.
+
 Each agent declares its allowed read paths.
 `read_secret` refuses every path outside that list.
 `auth`, `sys`, `identity`, and `cubbyhole` are always refused.

@@ -62,16 +62,23 @@ struct AgentState {
 #[derive(Debug)]
 pub(crate) struct AgentRuntime {
     pub(crate) cfg: AgentConfig,
-    pub(crate) cred_hash: [u8; 32],
+    pub(crate) cred_hash: Option<[u8; 32]>,
+    pub(crate) cert_hash: Option<[u8; 32]>,
     pub(crate) tier: Arc<TierRuntime>,
     state: Mutex<AgentState>,
 }
 
 impl AgentRuntime {
-    fn new(cfg: AgentConfig, cred_hash: [u8; 32], tier: Arc<TierRuntime>) -> Self {
+    fn new(
+        cfg: AgentConfig,
+        cred_hash: Option<[u8; 32]>,
+        cert_hash: Option<[u8; 32]>,
+        tier: Arc<TierRuntime>,
+    ) -> Self {
         Self {
             cfg,
             cred_hash,
+            cert_hash,
             tier,
             state: Mutex::new(AgentState::default()),
         }
@@ -167,32 +174,31 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn load_credential_hash(agent: &AgentConfig) -> AppResult<[u8; 32]> {
+fn decode_sha256(value: &str, agent: &str, field: &str) -> AppResult<[u8; 32]> {
+    let raw = hex::decode(value)
+        .map_err(|_| AppError::Message(format!("agent {agent:?} {field} is not hex SHA-256")))?;
+    raw.try_into()
+        .map_err(|_| AppError::Message(format!("agent {agent:?} {field} is not hex SHA-256")))
+}
+
+fn load_credential_hash(agent: &AgentConfig) -> AppResult<Option<[u8; 32]>> {
     if !agent.credential_sha256.is_empty() {
-        let raw = hex::decode(&agent.credential_sha256).map_err(|_| {
-            AppError::Message(format!(
-                "agent {:?} credential_sha256 is not hex SHA-256",
-                agent.name
-            ))
-        })?;
-        let hash: [u8; 32] = raw.try_into().map_err(|_| {
-            AppError::Message(format!(
-                "agent {:?} credential_sha256 is not hex SHA-256",
-                agent.name
-            ))
-        })?;
-        return Ok(hash);
+        return decode_sha256(&agent.credential_sha256, &agent.name, "credential_sha256").map(Some);
     }
     if !agent.credential_file.is_empty() {
         let raw = std::fs::read_to_string(&agent.credential_file)
             .map_err(|err| AppError::Message(format!("read credential file: {err}")))?;
         let digest = Sha256::digest(raw.trim().as_bytes());
-        return Ok(digest.into());
+        return Ok(Some(digest.into()));
     }
-    Err(AppError::Message(format!(
-        "agent {:?} needs credential_sha256 or credential_file",
-        agent.name
-    )))
+    Ok(None)
+}
+
+fn load_cert_hash(agent: &AgentConfig) -> AppResult<Option<[u8; 32]>> {
+    if agent.client_cert_sha256.is_empty() {
+        return Ok(None);
+    }
+    decode_sha256(&agent.client_cert_sha256, &agent.name, "client_cert_sha256").map(Some)
 }
 
 impl Server {
@@ -268,6 +274,7 @@ impl Server {
 
         let mut agents = BTreeMap::new();
         let mut seen_credentials: BTreeMap<[u8; 32], String> = BTreeMap::new();
+        let mut seen_certificates: BTreeMap<[u8; 32], String> = BTreeMap::new();
         for agent_cfg in &cfg.agents {
             if agents.contains_key(&agent_cfg.name) {
                 return Err(AppError::Message(format!(
@@ -276,13 +283,31 @@ impl Server {
                 )));
             }
             let cred_hash = load_credential_hash(agent_cfg)?;
-            if let Some(other) = seen_credentials.get(&cred_hash) {
+            if let Some(hash) = &cred_hash {
+                if let Some(other) = seen_credentials.get(hash) {
+                    return Err(AppError::Message(format!(
+                        "agents {:?} and {:?} share one credential",
+                        other, agent_cfg.name
+                    )));
+                }
+                seen_credentials.insert(*hash, agent_cfg.name.clone());
+            }
+            let cert_hash = load_cert_hash(agent_cfg)?;
+            if let Some(hash) = &cert_hash {
+                if let Some(other) = seen_certificates.get(hash) {
+                    return Err(AppError::Message(format!(
+                        "agents {:?} and {:?} share one client certificate",
+                        other, agent_cfg.name
+                    )));
+                }
+                seen_certificates.insert(*hash, agent_cfg.name.clone());
+            }
+            if cred_hash.is_none() && cert_hash.is_none() {
                 return Err(AppError::Message(format!(
-                    "agents {:?} and {:?} share one credential",
-                    other, agent_cfg.name
+                    "agent {:?} needs a bearer credential or client_cert_sha256",
+                    agent_cfg.name
                 )));
             }
-            seen_credentials.insert(cred_hash, agent_cfg.name.clone());
             let tier_name = agent_cfg.effective_approval_tier(&cfg);
             let Some(tier) = tiers.get(tier_name).cloned() else {
                 return Err(AppError::Message(format!(
@@ -292,7 +317,12 @@ impl Server {
             };
             agents.insert(
                 agent_cfg.name.clone(),
-                Arc::new(AgentRuntime::new(agent_cfg.clone(), cred_hash, tier)),
+                Arc::new(AgentRuntime::new(
+                    agent_cfg.clone(),
+                    cred_hash,
+                    cert_hash,
+                    tier,
+                )),
             );
         }
 
@@ -326,7 +356,28 @@ impl Server {
         let sum: [u8; 32] = Sha256::digest(credential.as_bytes()).into();
         let mut found = None;
         for agent in self.agents.values() {
-            if bool::from(sum.ct_eq(&agent.cred_hash)) {
+            if agent
+                .cred_hash
+                .is_some_and(|hash| bool::from(sum.ct_eq(&hash)))
+            {
+                found = Some(Arc::clone(agent));
+            }
+        }
+        found
+    }
+
+    /// Authenticate a DER client certificate with constant-time hash comparison.
+    pub(crate) fn authenticate_certificate(&self, der: &[u8]) -> Option<Arc<AgentRuntime>> {
+        if der.is_empty() {
+            return None;
+        }
+        let sum: [u8; 32] = Sha256::digest(der).into();
+        let mut found = None;
+        for agent in self.agents.values() {
+            if agent
+                .cert_hash
+                .is_some_and(|hash| bool::from(sum.ct_eq(&hash)))
+            {
                 found = Some(Arc::clone(agent));
             }
         }

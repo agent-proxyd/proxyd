@@ -5,6 +5,7 @@ mod core_tests;
 mod execute_tests;
 mod mcp_tests;
 mod metrics_tests;
+mod mtls_tests;
 mod poll_tests;
 mod provider_tests;
 mod ssh_tests;
