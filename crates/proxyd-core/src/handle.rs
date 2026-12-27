@@ -93,6 +93,8 @@ pub struct HandleEntry {
     pub polling: bool,
     /// Whether a terminal state was recorded.
     pub done: bool,
+    /// Whether one execute call consumed the approval.
+    pub executed: bool,
 }
 
 impl HandleEntry {
@@ -121,6 +123,7 @@ impl HandleEntry {
             expires_at,
             polling: false,
             done: false,
+            executed: false,
         }
     }
 

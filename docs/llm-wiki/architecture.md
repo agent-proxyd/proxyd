@@ -15,7 +15,9 @@ The Rust workspace holds these crates:
 
 The master speaks MCP over HTTP and stdio.
 It maps one bearer credential to one enrolled agent.
-The MCP tools are `request_approval`, `poll_approval`, and `read_secret`.
+The MCP tools are `request_approval`, `poll_approval`, `read_secret`, and `execute`.
+The alpha `execute` tool runs one configured typed curl request for an approved handle.
+The URL comes from the approved `url` claim and must match an allowed HTTPS host.
 
 The default build includes the OpenBao approval provider.
 The config selects one approval provider and one credential provider.
@@ -98,6 +100,7 @@ The agent gets only the handle and the bounded result.
 | `crates/proxyd-cmd/src/config.rs` | Config file and secret permission checks. |
 | `crates/proxyd-cmd/src/serve.rs` | HTTP, TLS, and metrics serving. |
 | `crates/proxyd-cmd/src/audit.rs` | Structured audit lines. |
+| `crates/proxyd-cmd/src/executor.rs` | Typed curl executor for approved handles. |
 | `crates/proxyd-cmd/src/logging.rs` | JSON service log lines. |
 | `crates/proxyd-cmd/src/metrics.rs` | Prometheus metrics and private router. |
 | `crates/proxyd-provider-openbao/src/lib.rs` | OpenBao settings, login, poll, and credential resolve client. |
@@ -109,6 +112,7 @@ The agent gets only the handle and the bounded result.
 - The current alpha master speaks MCP only.
 - The default build includes the OpenBao provider. No non-OpenBao production provider exists yet.
 - The current executor runs in the master process.
+- The alpha execute tool supports one curl executor.
 - No code creates Jobs, manages a queue, or collects minion results yet.
 - The minion runtime is not connected to the master yet.
 - No credential broker or output audit policy exists yet.

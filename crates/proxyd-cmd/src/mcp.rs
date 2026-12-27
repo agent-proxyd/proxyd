@@ -89,6 +89,15 @@ fn tool_defs() -> Value {
                 "required": ["handle", "path"],
             },
         },
+        {
+            "name": "execute",
+            "description": "Execute the typed command for one approved handle. The approved claims hold the command target. One handle allows one execution.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"handle": string},
+                "required": ["handle"],
+            },
+        },
     ])
 }
 
@@ -122,6 +131,7 @@ fn bounded_tool(name: &str) -> &'static str {
         "request_approval" => "request_approval",
         "poll_approval" => "poll_approval",
         "read_secret" => "read_secret",
+        "execute" => "execute",
         _ => "unknown",
     }
 }
@@ -202,6 +212,7 @@ impl Server {
                     "request_approval" => self.tool_request_approval(agent, args).await,
                     "poll_approval" => self.tool_poll_approval(agent, args).await,
                     "read_secret" => self.tool_read_secret(agent, args).await,
+                    "execute" => self.tool_execute(agent, args).await,
                     _ => {
                         self.record_tool_call(tool_label, "error");
                         self.record_mcp_request("tools/call", "unknown_tool");

@@ -1,8 +1,12 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::net::IpAddr;
 use std::path::Path;
 
-use proxyd_core::{is_valid_scope, validate_allowed_read_path, validate_label_value, Config};
+use proxyd_core::{
+    is_valid_scope, validate_allowed_read_path, validate_label_value, Config, ExecutorConfig,
+    MAX_OUTPUT_BYTES_LIMIT, MAX_TIMEOUT_SECONDS,
+};
 
 use crate::error::{AppError, AppResult};
 
@@ -76,6 +80,59 @@ pub fn load_config(path: &Path) -> AppResult<Config> {
         check_secret_file(Path::new(&cfg.tls_key_file))?;
     }
     Ok(cfg)
+}
+
+/// Validate the executors section of a config.
+pub(crate) fn validate_executors(executors: &BTreeMap<String, ExecutorConfig>) -> AppResult<()> {
+    for (scope, executor) in executors {
+        if !is_valid_scope(scope) {
+            return Err(AppError::Message(format!(
+                "executor scope {scope:?} is not a valid scope"
+            )));
+        }
+        if executor.kind != "curl" {
+            return Err(AppError::Message(format!(
+                "executor scope {scope:?} has unknown kind {:?}",
+                executor.kind
+            )));
+        }
+        if executor.allowed_hosts.is_empty() {
+            return Err(AppError::Message(format!(
+                "executor scope {scope:?} needs at least one allowed host"
+            )));
+        }
+        for host in &executor.allowed_hosts {
+            if !valid_executor_host(host) {
+                return Err(AppError::Message(format!(
+                    "executor scope {scope:?} has invalid allowed host {host:?}"
+                )));
+            }
+        }
+        if executor.timeout_seconds > MAX_TIMEOUT_SECONDS as i64 {
+            return Err(AppError::Message(format!(
+                "executor scope {scope:?} timeout_seconds is too large"
+            )));
+        }
+        if executor.max_stdout_bytes > MAX_OUTPUT_BYTES_LIMIT as i64
+            || executor.max_stderr_bytes > MAX_OUTPUT_BYTES_LIMIT as i64
+        {
+            return Err(AppError::Message(format!(
+                "executor scope {scope:?} output limit is too large"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn valid_executor_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 253
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && !host.contains("..")
+        && host.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
+        })
 }
 
 /// Validate the agents section of a config.

@@ -14,14 +14,24 @@
     }
   },
   "allow_plain_http": true,
+  "executors": {
+    "weather": {
+      "kind": "curl",
+      "allowed_hosts": ["wttr.in"],
+      "timeout_seconds": 15,
+      "max_stdout_bytes": 16384,
+      "max_stderr_bytes": 4096
+    }
+  },
   "agents": [
     {
       "name": "bot-compose",
       "credential_sha256": "5dd35f9067f92ade244f02a9e59db0f49eaa04985acd7ae87a12527bf14b6d6f",
       "enrollment_token_file": "/run/secrets/proxyd-cmd/bot-compose.token",
-      "allowed_scopes": ["read"],
+      "allowed_scopes": ["read", "weather"],
       "allowed_paths": {
-        "read": ["secret/data/app"]
+        "read": ["secret/data/app"],
+        "weather": ["weather/current"]
       },
       "max_concurrent": 2,
       "rate_per_minute": 60

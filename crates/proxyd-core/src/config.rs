@@ -45,6 +45,10 @@ pub struct Config {
     /// Minion catalog and scope mapping.
     #[serde(default)]
     pub minions: MinionConfig,
+
+    /// Typed command executors keyed by scope.
+    #[serde(default)]
+    pub executors: BTreeMap<String, ExecutorConfig>,
 }
 
 impl Config {
@@ -156,6 +160,60 @@ pub struct MinionConfig {
     /// Scope names mapped to one minion type.
     #[serde(default)]
     pub scope_types: BTreeMap<String, String>,
+}
+
+/// One typed executor and its bounds.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutorConfig {
+    /// Executor kind. The only supported kind is `curl`.
+    #[serde(default)]
+    pub kind: String,
+
+    /// Allowed HTTPS host names for curl.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
+
+    /// Maximum wall-clock seconds.
+    #[serde(default)]
+    pub timeout_seconds: i64,
+
+    /// Maximum stdout bytes to keep.
+    #[serde(default)]
+    pub max_stdout_bytes: i64,
+
+    /// Maximum stderr bytes to keep.
+    #[serde(default)]
+    pub max_stderr_bytes: i64,
+}
+
+impl ExecutorConfig {
+    /// Return the effective timeout in seconds.
+    pub fn effective_timeout_seconds(&self) -> u64 {
+        if self.timeout_seconds <= 0 {
+            15
+        } else {
+            self.timeout_seconds as u64
+        }
+    }
+
+    /// Return the effective stdout byte limit.
+    pub fn effective_max_stdout_bytes(&self) -> u64 {
+        if self.max_stdout_bytes <= 0 {
+            16 * 1024
+        } else {
+            self.max_stdout_bytes as u64
+        }
+    }
+
+    /// Return the effective stderr byte limit.
+    pub fn effective_max_stderr_bytes(&self) -> u64 {
+        if self.max_stderr_bytes <= 0 {
+            4 * 1024
+        } else {
+            self.max_stderr_bytes as u64
+        }
+    }
 }
 
 /// One typed minion image and its bounds.

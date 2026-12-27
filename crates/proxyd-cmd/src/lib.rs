@@ -6,6 +6,7 @@
 pub mod audit;
 pub mod config;
 pub mod error;
+mod executor;
 pub mod logging;
 pub mod mcp;
 mod metrics;

@@ -18,6 +18,7 @@ Never put this stack on the open web.
 The committed test credential is `proxyd-compose-test-token`.
 It is a fake value for this test stack only.
 The fake enrollment token is not a real secret.
+The test config also has a `weather` scope for one approved curl call to `wttr.in`.
 
 ## Build and load images
 
