@@ -49,6 +49,10 @@ pub struct Config {
     /// Typed command executors keyed by scope.
     #[serde(default)]
     pub executors: BTreeMap<String, ExecutorConfig>,
+
+    /// Human approval listener and notification settings.
+    #[serde(default)]
+    pub approval: ApprovalConfig,
 }
 
 impl Config {
@@ -160,6 +164,93 @@ pub struct MinionConfig {
     /// Scope names mapped to one minion type.
     #[serde(default)]
     pub scope_types: BTreeMap<String, String>,
+}
+
+/// Human approval listener and notification settings.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalConfig {
+    /// Human approval listener address.
+    #[serde(default)]
+    pub listen: String,
+
+    /// Public base URL for approval links.
+    #[serde(default)]
+    pub public_url: String,
+
+    /// Approval request timeout in seconds.
+    #[serde(default)]
+    pub timeout_seconds: i64,
+
+    /// Notification delivery settings.
+    #[serde(default)]
+    pub notification: NotificationConfig,
+}
+
+impl ApprovalConfig {
+    /// Return the effective approval timeout in seconds.
+    pub fn effective_timeout_seconds(&self) -> u64 {
+        if self.timeout_seconds <= 0 {
+            300
+        } else {
+            self.timeout_seconds as u64
+        }
+    }
+}
+
+/// Approval notification settings.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotificationConfig {
+    /// Primary notifier name: `ntfy` or `webhook`.
+    #[serde(default)]
+    pub primary: String,
+
+    /// Optional fallback notifier name.
+    #[serde(default)]
+    pub fallback: String,
+
+    /// NTFY notifier settings.
+    #[serde(default)]
+    pub ntfy: NtfyConfig,
+
+    /// Webhook notifier settings.
+    #[serde(default)]
+    pub webhook: WebhookConfig,
+}
+
+/// NTFY notifier settings.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NtfyConfig {
+    /// NTFY server base URL.
+    #[serde(default)]
+    pub url: String,
+
+    /// NTFY topic name.
+    #[serde(default)]
+    pub topic: String,
+
+    /// Optional bearer token file.
+    #[serde(default)]
+    pub token_file: String,
+
+    /// NTFY message priority, 1 to 5.
+    #[serde(default)]
+    pub priority: i64,
+}
+
+/// Webhook notifier settings.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebhookConfig {
+    /// Webhook endpoint URL.
+    #[serde(default)]
+    pub url: String,
+
+    /// Optional bearer token file.
+    #[serde(default)]
+    pub token_file: String,
 }
 
 /// One typed executor and its bounds.

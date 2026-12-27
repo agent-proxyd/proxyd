@@ -289,6 +289,7 @@ pub(crate) fn base_config(bao_url: &str, token_a: &str, token_b: &str) -> Config
         ],
         minions: Default::default(),
         executors: Default::default(),
+        approval: Default::default(),
     }
 }
 

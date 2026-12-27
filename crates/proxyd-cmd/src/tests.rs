@@ -1,3 +1,4 @@
+mod approval_tests;
 mod audit_tests;
 mod config_tests;
 mod core_tests;

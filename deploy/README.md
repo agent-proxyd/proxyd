@@ -132,6 +132,69 @@ Each agent declares its allowed read paths.
 A scope with no entry refuses every read.
 The master refuses a bad allowed path list at start.
 
+## Local approval listener
+
+Set `providers.approval` to `local` to use the proxyd-owned approval provider.
+Add an `approval` section:
+
+```json
+"approval": {
+  "listen": "127.0.0.1:8472",
+  "public_url": "https://proxyd-approval.example",
+  "timeout_seconds": 300,
+  "notification": {
+    "primary": "ntfy",
+    "fallback": "webhook",
+    "ntfy": {
+      "url": "https://ntfy.example",
+      "topic": "proxyd-approvals",
+      "token_file": "/run/secrets/proxyd-cmd/ntfy.token"
+    },
+    "webhook": {
+      "url": "https://bridge.example/approval",
+      "token_file": "/run/secrets/proxyd-cmd/webhook.token"
+    }
+  }
+}
+```
+
+The approval listener is separate from the MCP and metrics listeners.
+It serves `GET /approval/{id}?token=<view-token>` and `POST /approval/{id}/decision`.
+The review page is read-only until the user submits approve or deny.
+One decision is accepted for each request.
+View and action tokens are random capability tokens.
+The page shows verified request fields and escaped caller text.
+
+The notifier has one primary and one optional different fallback.
+Only the primary sends when it succeeds.
+A failed primary logs the result and tries the fallback once.
+If both fail, the approval request fails.
+Logs hold the notifier name, role, outcome, and a short reason.
+Logs never hold URLs, tokens, prompt text, or outputs.
+
+`ntfy` and `webhook` URLs must use HTTPS, except on loopback.
+Token files must have private permissions.
+The default timeout is 300 seconds.
+
+Set `providers.credential` to `local` to use a file-backed local credential provider:
+
+```json
+"providers": {
+  "approval": "local",
+  "credential": "local",
+  "settings": {
+    "local": {
+      "secret_files": {
+        "secret/data/app": "/run/secrets/proxyd-cmd/app.json"
+      }
+    }
+  }
+}
+```
+
+Each secret file holds one JSON value for that approved path.
+The config holds file paths only, not secret values.
+
 Stdio mode serves one named local agent.
 Use `--stdio-agent bot-1` for a local MCP client.
 Local process access is the gate in stdio mode.

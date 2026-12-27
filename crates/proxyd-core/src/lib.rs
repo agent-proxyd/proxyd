@@ -14,8 +14,8 @@ pub mod task;
 pub mod validation;
 
 pub use config::{
-    AgentConfig, Config, ExecutorConfig, MinionConfig, MinionType, ProvidersConfig,
-    DEFAULT_METRICS_LISTEN,
+    AgentConfig, ApprovalConfig, Config, ExecutorConfig, MinionConfig, MinionType,
+    NotificationConfig, NtfyConfig, ProvidersConfig, WebhookConfig, DEFAULT_METRICS_LISTEN,
 };
 pub use error::CoreError;
 pub use handle::{HandleEntry, HandleStatus, PollStart};

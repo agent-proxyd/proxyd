@@ -14,8 +14,9 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use crate::approval::ApprovalUi;
 use crate::audit::{AuditLogger, AuditSink};
-use crate::config::{check_listener_tls, validate_agents, validate_executors};
+use crate::config::{check_listener_tls, validate_agents, validate_approval, validate_executors};
 use crate::error::{AppError, AppResult};
 use crate::executor::{validate_curl_url, CommandExecutor, CurlExecutor, ExecuteRequest};
 use crate::metrics::Metrics;
@@ -145,6 +146,7 @@ pub struct Server {
     metrics: Metrics,
     executors: BTreeMap<String, ExecutorConfig>,
     executor: Arc<dyn CommandExecutor>,
+    approval_ui: Option<Arc<ApprovalUi>>,
 }
 
 impl std::fmt::Debug for Server {
@@ -222,6 +224,7 @@ impl Server {
             Providers {
                 approval,
                 credential,
+                approval_ui: None,
             },
         )
     }
@@ -263,8 +266,10 @@ impl Server {
         check_listener_tls(&cfg)?;
         validate_agents(&cfg)?;
         validate_executors(&cfg.executors)?;
+        validate_approval(&cfg)?;
         let approval = providers.approval;
         let credentials = providers.credential;
+        let approval_ui = providers.approval_ui;
         let executors = cfg.executors.clone();
 
         let mut agents = BTreeMap::new();
@@ -300,7 +305,13 @@ impl Server {
             metrics: Metrics::new(),
             executors,
             executor,
+            approval_ui,
         })
+    }
+
+    /// Build the human approval router when a local approval UI exists.
+    pub(crate) fn approval_router(&self) -> Option<axum::Router> {
+        self.approval_ui.as_ref().map(|ui| ui.router())
     }
 
     /// Find one agent by name.

@@ -18,6 +18,8 @@ It maps one bearer credential to one enrolled agent.
 The MCP tools are `request_approval`, `poll_approval`, `read_secret`, and `execute`.
 The alpha `execute` tool runs one configured typed curl request for an approved handle.
 The URL comes from the approved `url` claim and must match an allowed HTTPS host.
+The `local` approval provider owns pending requests, a review page, and NTFY/webhook notifications.
+The approval listener is separate from the MCP and metrics listeners.
 
 The default build includes the OpenBao approval provider.
 The config selects one approval provider and one credential provider.
@@ -94,6 +96,7 @@ The agent gets only the handle and the bounded result.
 | `crates/proxyd-auditor/src/logging.rs` | JSON service log lines. |
 | `crates/proxyd-auditor/src/metrics.rs` | Prometheus metrics and private router. |
 | `crates/proxyd-core/src/metrics.rs` | Small Prometheus text format registry. |
+| `crates/proxyd-cmd/src/approval.rs` | Local approval listener, review page, notifier chain, local provider. |
 | `crates/proxyd-cmd/src/server.rs` | Agents, handles, rate limits, tool operations. |
 | `crates/proxyd-cmd/src/providers.rs` | Provider selection and construction. |
 | `crates/proxyd-cmd/src/mcp.rs` | MCP JSON-RPC, HTTP router, stdio server. |
@@ -113,6 +116,7 @@ The agent gets only the handle and the bounded result.
 - The default build includes the OpenBao provider. No non-OpenBao production provider exists yet.
 - The current executor runs in the master process.
 - The alpha execute tool supports one curl executor.
+- The local approval provider and NTFY/webhook notifiers support in-memory pending requests.
 - No code creates Jobs, manages a queue, or collects minion results yet.
 - The minion runtime is not connected to the master yet.
 - No credential broker or output audit policy exists yet.

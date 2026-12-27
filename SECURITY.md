@@ -50,6 +50,21 @@ Startup and fatal messages are JSON lines with a `message` field.
 Audit lines never write a token, credential, reason, or claim value.
 Claim keys only.
 
+## Approval listener
+
+The local approval listener is separate from the MCP listener and metrics listener.
+It binds loopback by default.
+Plain HTTP on a non-loopback bind needs `allow_plain_http`.
+The review page uses a random view token.
+The decision endpoint uses a separate random action token.
+The page escapes all caller text.
+GET requests never change approval state.
+A request accepts one decision.
+Approval tokens expire with the request.
+Notifier logs hold no URL, token, prompt text, or secret value.
+Only one primary notifier sends during normal operation.
+A failed primary tries one configured fallback once.
+
 ## Execute
 
 The master runs approved typed curl requests in its process.

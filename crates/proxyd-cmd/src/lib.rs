@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+pub mod approval;
 pub mod audit;
 pub mod config;
 pub mod error;
@@ -51,5 +52,6 @@ pub async fn run(config_path: &Path, stdio_agent: Option<&str>) -> AppResult<()>
     );
     let app = router(Arc::clone(&server));
     let metrics_app = metrics::router(Arc::clone(&server));
-    serve::serve(&cfg, app, metrics_app).await
+    let approval_app = server.approval_router();
+    serve::serve(&cfg, app, metrics_app, approval_app).await
 }

@@ -79,7 +79,181 @@ pub fn load_config(path: &Path) -> AppResult<Config> {
     if !cfg.tls_key_file.is_empty() {
         check_secret_file(Path::new(&cfg.tls_key_file))?;
     }
+    for token_file in [
+        &cfg.approval.notification.ntfy.token_file,
+        &cfg.approval.notification.webhook.token_file,
+    ] {
+        if !token_file.is_empty() {
+            check_secret_file(Path::new(token_file))?;
+        }
+    }
     Ok(cfg)
+}
+
+/// Validate the approval listener and notifier settings.
+pub(crate) fn validate_approval(cfg: &Config) -> AppResult<()> {
+    use proxyd_core::ApprovalConfig;
+    let approval: &ApprovalConfig = &cfg.approval;
+    let is_local = cfg.providers.approval.trim() == "local";
+    let notify = &approval.notification;
+    if approval.listen.is_empty() {
+        if is_local {
+            return Err(AppError::Message(
+                "local approval provider needs approval.listen".to_string(),
+            ));
+        }
+        if !notify.primary.is_empty() {
+            return Err(AppError::Message(
+                "approval notifications need approval.listen".to_string(),
+            ));
+        }
+        return Ok(());
+    }
+    if approval.timeout_seconds > 3600 {
+        return Err(AppError::Message(
+            "approval.timeout_seconds is too large".to_string(),
+        ));
+    }
+    if !cfg.allow_plain_http && !is_loopback_listen(&approval.listen) {
+        return Err(AppError::Message(
+            "plain HTTP approval listener on a non-loopback address needs allow_plain_http true"
+                .to_string(),
+        ));
+    }
+    if !approval.public_url.is_empty() {
+        validate_public_url(&approval.public_url)?;
+    }
+    let primary = notify.primary.as_str();
+    let fallback = notify.fallback.as_str();
+    for (role, name) in [("primary", primary), ("fallback", fallback)] {
+        if !matches!(name, "" | "ntfy" | "webhook") {
+            return Err(AppError::Message(format!(
+                "approval {role} notifier {name:?} is unknown"
+            )));
+        }
+    }
+    if primary.is_empty() && !fallback.is_empty() {
+        return Err(AppError::Message(
+            "approval fallback notifier needs a primary notifier".to_string(),
+        ));
+    }
+    if !fallback.is_empty() && fallback == primary {
+        return Err(AppError::Message(
+            "approval primary and fallback notifiers must differ".to_string(),
+        ));
+    }
+    if !primary.is_empty() && approval.public_url.is_empty() {
+        return Err(AppError::Message(
+            "approval notifications need approval.public_url".to_string(),
+        ));
+    }
+    if !primary.is_empty() && !is_local {
+        return Err(AppError::Message(
+            "approval notifications need the local approval provider".to_string(),
+        ));
+    }
+    let uses_ntfy = primary == "ntfy" || fallback == "ntfy";
+    if uses_ntfy {
+        validate_notifier_url(&notify.ntfy.url, "ntfy.url")?;
+        if notify.ntfy.topic.is_empty()
+            || !notify
+                .ntfy
+                .topic
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        {
+            return Err(AppError::Message(
+                "ntfy.topic must contain only letters, digits, hyphen, or underscore".to_string(),
+            ));
+        }
+        if notify.ntfy.priority != 0 && !(1..=5).contains(&notify.ntfy.priority) {
+            return Err(AppError::Message(
+                "ntfy.priority must be from 1 to 5".to_string(),
+            ));
+        }
+    }
+    let uses_webhook = primary == "webhook" || fallback == "webhook";
+    if uses_webhook {
+        validate_notifier_url(&notify.webhook.url, "webhook.url")?;
+    }
+    Ok(())
+}
+
+fn is_loopback_listen(listen: &str) -> bool {
+    let host = listen_host(listen);
+    host == "localhost"
+        || host
+            .parse::<IpAddr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false)
+}
+
+fn validate_public_url(url: &str) -> AppResult<()> {
+    let url = url.trim();
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Err(AppError::Message(
+            "approval.public_url must start with http:// or https://".to_string(),
+        ));
+    };
+    if !matches!(scheme, "http" | "https") {
+        return Err(AppError::Message(
+            "approval.public_url must use http or https".to_string(),
+        ));
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.chars().any(char::is_whitespace)
+    {
+        return Err(AppError::Message(
+            "approval.public_url needs a plain authority".to_string(),
+        ));
+    }
+    if scheme == "http" && !is_loopback_hostport(authority) {
+        return Err(AppError::Message(
+            "approval.public_url must use https, or http on loopback only".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_notifier_url(url: &str, field: &str) -> AppResult<()> {
+    let url = url.trim();
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Err(AppError::Message(format!(
+            "{field} must start with http:// or https://"
+        )));
+    };
+    if !matches!(scheme, "http" | "https") {
+        return Err(AppError::Message(format!("{field} must use http or https")));
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.chars().any(char::is_whitespace)
+    {
+        return Err(AppError::Message(format!(
+            "{field} needs a plain authority"
+        )));
+    }
+    if scheme == "http" && !is_loopback_hostport(authority) {
+        return Err(AppError::Message(format!(
+            "{field} must use https, or http on loopback only"
+        )));
+    }
+    Ok(())
+}
+
+fn is_loopback_hostport(authority: &str) -> bool {
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split_once(']').map(|(host, _)| host).unwrap_or("")
+    } else {
+        authority
+            .rsplit_once(':')
+            .map(|(host, _)| host)
+            .unwrap_or(authority)
+    };
+    host == "localhost"
+        || host
+            .parse::<IpAddr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false)
 }
 
 /// Validate the executors section of a config.
