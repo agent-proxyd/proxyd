@@ -147,6 +147,7 @@ The core uses one approval and policy provider and one credential provider for e
 The tier config selects each provider by name and keeps a strict pair.
 The master refuses startup when a tier or provider pair is missing or unknown.
 The OpenBao plugin is one optional remote approval and policy provider.
+The proxyd-auditor test provider can require one expected enrollment token hash.
 The OpenBao adapter is optional in the build and selected by a remote tier.
 The local approval provider is built into `proxyd-cmd` and has no credential provider.
 The core does not import plugin code or require an OpenBao mount.

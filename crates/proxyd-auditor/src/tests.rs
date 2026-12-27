@@ -1,6 +1,7 @@
 use axum::body::Bytes;
 use axum::extract::State;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::{handle_login, ProxydAuditor};
 
@@ -105,4 +106,26 @@ async fn ssh_public_key_and_credential_use_one_provider_key() {
     let text = serde_json::to_string(&auditor.snapshot()).unwrap();
     assert!(!text.contains("OPENSSH PRIVATE KEY"));
     assert!(!text.contains(grant));
+}
+
+#[tokio::test]
+async fn configured_agent_token_is_checked() {
+    const TOKEN: &str = "expected-enrollment-token";
+    let hash: [u8; 32] = Sha256::digest(TOKEN.as_bytes()).into();
+    let auditor = ProxydAuditor::new().with_agent_token_hash(hash);
+    for (token, want_status) in [(TOKEN, 200), ("wrong-token", 400), ("", 400)] {
+        let body = serde_json::to_vec(&json!({
+            "agent_id": "bot-a",
+            "agent_token": token,
+            "scope": "read",
+            "reason": "token test",
+            "claims": {"path": "secret/data/app"}
+        }))
+        .unwrap();
+        let response = handle_login(State(auditor.clone()), Bytes::from(body)).await;
+        assert_eq!(response.status().as_u16(), want_status, "token {token:?}");
+    }
+    let text = serde_json::to_string(&auditor.snapshot()).unwrap();
+    assert!(!text.contains(TOKEN));
+    assert!(!text.contains("wrong-token"));
 }

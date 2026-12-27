@@ -14,6 +14,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use proxyd_core::{validate_label_value, validate_scope, validate_secret_path, HandleStatus};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 pub mod logging;
 mod metrics;
@@ -34,6 +36,7 @@ struct SshKey {
 pub struct ProxydAuditor {
     state: Arc<Mutex<AuditorState>>,
     ssh_key: Arc<Mutex<Option<SshKey>>>,
+    agent_token_hash: Option<[u8; 32]>,
     mirror_stdout: bool,
     metrics: Arc<metrics::AuditorMetrics>,
 }
@@ -80,9 +83,16 @@ impl ProxydAuditor {
         Self {
             state: Arc::new(Mutex::new(AuditorState::default())),
             ssh_key: Arc::new(Mutex::new(None)),
+            agent_token_hash: None,
             mirror_stdout: false,
             metrics: Arc::new(metrics::AuditorMetrics::new()),
         }
+    }
+
+    /// Require one configured agent enrollment token hash.
+    pub fn with_agent_token_hash(mut self, hash: [u8; 32]) -> Self {
+        self.agent_token_hash = Some(hash);
+        self
     }
 
     /// Print each sanitized request record as one JSON line on stdout.
@@ -213,6 +223,13 @@ async fn handle_login(State(auditor): State<ProxydAuditor>, body: Bytes) -> Resp
     let agent_valid = validate_label_value(agent_id).is_ok();
     let scope_valid = validate_scope(scope).is_ok();
     let path_valid = validate_secret_path(path).is_ok();
+    let agent_token_ok = match &auditor.agent_token_hash {
+        Some(expected) => {
+            let actual: [u8; 32] = Sha256::digest(agent_token.as_bytes()).into();
+            bool::from(actual.ct_eq(expected))
+        }
+        None => true,
+    };
     let entry = json!({
         "request": "login",
         "method": "POST",
@@ -225,6 +242,7 @@ async fn handle_login(State(auditor): State<ProxydAuditor>, body: Bytes) -> Resp
         "claim_keys": claim_keys,
         "reason_bytes": reason.len(),
         "agent_token_present": !agent_token.is_empty(),
+        "agent_token_ok": agent_token_ok,
     });
 
     let mut state = lock(&auditor.state);
@@ -243,7 +261,7 @@ async fn handle_login(State(auditor): State<ProxydAuditor>, body: Bytes) -> Resp
     auditor.record(&mut state, entry);
     drop(state);
 
-    if !agent_valid || !scope_valid || !path_valid {
+    if !agent_valid || !scope_valid || !path_valid || !agent_token_ok {
         auditor.metrics.request("login", "invalid_request");
         return bad_request("invalid login request");
     }
