@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use proxyd_core::{
     path_denied, path_under_prefix, validate_claims, validate_scope, validate_secret_path,
     AgentConfig, ApprovalProvider, ApprovalRequest, Config, CoreError, CredentialProvider,
-    CredentialRequest, HandleEntry, HandleStatus, PollStart, SecretString,
+    CredentialRequest, ExecutorConfig, HandleEntry, HandleStatus, PollStart, SecretString,
+    TaskStatus,
 };
 use rand::rngs::OsRng;
 use rand::RngCore;
@@ -14,8 +15,9 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::audit::{AuditLogger, AuditSink};
-use crate::config::{check_listener_tls, validate_agents};
+use crate::config::{check_listener_tls, validate_agents, validate_executors};
 use crate::error::{AppError, AppResult};
+use crate::executor::{validate_curl_url, CommandExecutor, CurlExecutor, ExecuteRequest};
 use crate::metrics::Metrics;
 use crate::providers::{self, Providers};
 
@@ -141,6 +143,8 @@ pub struct Server {
     pub(crate) credentials: Arc<dyn CredentialProvider>,
     audit: AuditLogger,
     metrics: Metrics,
+    executors: BTreeMap<String, ExecutorConfig>,
+    executor: Arc<dyn CommandExecutor>,
 }
 
 impl std::fmt::Debug for Server {
@@ -228,11 +232,40 @@ impl Server {
         clock: Arc<dyn Clock>,
         providers: Providers,
     ) -> AppResult<Self> {
+        Self::new_with_providers_and_clock_and_executor(
+            cfg,
+            audit,
+            clock,
+            providers,
+            Arc::new(CurlExecutor),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_with_clock_and_executor(
+        cfg: Config,
+        audit: Arc<dyn AuditSink>,
+        clock: Arc<dyn Clock>,
+        executor: Arc<dyn CommandExecutor>,
+    ) -> AppResult<Self> {
+        let providers = providers::build(&cfg)?;
+        Self::new_with_providers_and_clock_and_executor(cfg, audit, clock, providers, executor)
+    }
+
+    fn new_with_providers_and_clock_and_executor(
+        cfg: Config,
+        audit: Arc<dyn AuditSink>,
+        clock: Arc<dyn Clock>,
+        providers: Providers,
+        executor: Arc<dyn CommandExecutor>,
+    ) -> AppResult<Self> {
         providers::validate_selection(&cfg)?;
         check_listener_tls(&cfg)?;
         validate_agents(&cfg)?;
+        validate_executors(&cfg.executors)?;
         let approval = providers.approval;
         let credentials = providers.credential;
+        let executors = cfg.executors.clone();
 
         let mut agents = BTreeMap::new();
         let mut seen_credentials: BTreeMap<[u8; 32], String> = BTreeMap::new();
@@ -265,6 +298,8 @@ impl Server {
             credentials,
             audit: AuditLogger::new(audit),
             metrics: Metrics::new(),
+            executors,
+            executor,
         })
     }
 
@@ -558,6 +593,155 @@ impl Server {
             }
             Err(message) => Err(message),
         }
+    }
+
+    /// Execute one approved typed command.
+    pub(crate) async fn tool_execute(
+        &self,
+        agent: &AgentRuntime,
+        args: &Map<String, Value>,
+    ) -> ToolResult {
+        let _ = self.expire_handles();
+        let handle = args.get("handle").and_then(Value::as_str).unwrap_or("");
+        let (scope, url_claim, status, executed) = {
+            let handles = lock(&self.handles);
+            let Some(entry) = handles.get(handle) else {
+                return Err("handle not found".to_string());
+            };
+            if entry.agent != agent.cfg.name {
+                return Err("handle not found".to_string());
+            }
+            (
+                entry.scope.clone(),
+                entry.claims.get("url").cloned(),
+                entry.status,
+                entry.executed,
+            )
+        };
+        if status != HandleStatus::Approved {
+            self.audit_log(
+                "execute_refused",
+                Some(agent),
+                &scope,
+                handle,
+                "not_approved",
+            );
+            return Err("handle is not approved".to_string());
+        }
+        if executed {
+            self.audit_log(
+                "execute_refused",
+                Some(agent),
+                &scope,
+                handle,
+                "already_executed",
+            );
+            return Err("handle was already executed".to_string());
+        }
+        let Some(config) = self.executors.get(&scope) else {
+            self.audit_log(
+                "execute_refused",
+                Some(agent),
+                &scope,
+                handle,
+                "executor_not_configured",
+            );
+            return Err("no executor configured for this scope".to_string());
+        };
+        let Some(url) = url_claim else {
+            self.audit_log(
+                "execute_refused",
+                Some(agent),
+                &scope,
+                handle,
+                "url_not_allowed",
+            );
+            return Err("url is not allowed".to_string());
+        };
+        if validate_curl_url(&url, &config.allowed_hosts).is_err() {
+            self.audit_log(
+                "execute_refused",
+                Some(agent),
+                &scope,
+                handle,
+                "url_not_allowed",
+            );
+            return Err("url is not allowed".to_string());
+        }
+        if !agent.allow(self.clock.now()) {
+            self.audit_log(
+                "execute_refused",
+                Some(agent),
+                &scope,
+                handle,
+                "rate_limited",
+            );
+            return Err("rate limit: try again later".to_string());
+        }
+        if !agent.reserve() {
+            self.audit_log(
+                "execute_refused",
+                Some(agent),
+                &scope,
+                handle,
+                "concurrency_limit",
+            );
+            return Err("too many pending requests for this agent".to_string());
+        }
+        {
+            let mut handles = lock(&self.handles);
+            let Some(entry) = handles.get_mut(handle) else {
+                agent.release();
+                return Err("handle not found".to_string());
+            };
+            if entry.status != HandleStatus::Approved {
+                agent.release();
+                self.audit_log(
+                    "execute_refused",
+                    Some(agent),
+                    &scope,
+                    handle,
+                    "not_approved",
+                );
+                return Err("handle is not approved".to_string());
+            }
+            if entry.executed {
+                agent.release();
+                self.audit_log(
+                    "execute_refused",
+                    Some(agent),
+                    &scope,
+                    handle,
+                    "already_executed",
+                );
+                return Err("handle was already executed".to_string());
+            }
+            entry.executed = true;
+        }
+        let request = ExecuteRequest {
+            request_id: handle.to_string(),
+            agent: agent.cfg.name.clone(),
+            scope: scope.clone(),
+            url,
+        };
+        let result = self.executor.execute(config, &request).await;
+        agent.release();
+        let status_text = match result.status {
+            TaskStatus::Success => "ok",
+            TaskStatus::TimedOut => "timed_out",
+            _ => "error",
+        };
+        self.audit_log("execute", Some(agent), &scope, handle, status_text);
+        Ok(json!({
+            "status": result.status,
+            "exit_code": result.exit_code,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+            "stdout_truncated": result.stdout_truncated,
+            "stderr_truncated": result.stderr_truncated,
+            "duration_ms": result.duration_ms,
+            "error": result.error,
+        }))
     }
 
     /// Read one approved secret path.

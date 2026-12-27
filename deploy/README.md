@@ -33,6 +33,15 @@ OpenBao also stays on the mesh only.
   The path must match the approved path for that handle.
   The path must be under an allowed prefix of the scope.
   It returns secret data only.
+- `execute` runs one typed command for an approved handle.
+  Give only the approved handle.
+  The approved `url` claim holds the command target.
+  The scope must map to one executor in `executors`.
+  The URL must use HTTPS and match an allowed host.
+  The master runs curl without a shell.
+  Redirects are blocked.
+  One handle allows one execution.
+  It returns bounded metadata and output.
 
 Each agent has its own bearer credential.
 The master maps the credential to one enrolled agent.
@@ -83,14 +92,24 @@ Hash one credential with `sha256sum` before use.
     }
   },
   "allow_plain_http": true,
+  "executors": {
+    "weather": {
+      "kind": "curl",
+      "allowed_hosts": ["wttr.in"],
+      "timeout_seconds": 15,
+      "max_stdout_bytes": 16384,
+      "max_stderr_bytes": 4096
+    }
+  },
   "agents": [
     {
       "name": "bot-1",
       "credential_sha256": "REPLACE_WITH_HEX_SHA256",
       "enrollment_token_file": "/run/secrets/proxyd-cmd/bot-1.token",
-      "allowed_scopes": ["read"],
+      "allowed_scopes": ["read", "weather"],
       "allowed_paths": {
-        "read": ["secret/data/app"]
+        "read": ["secret/data/app"],
+        "weather": ["weather/current"]
       },
       "max_concurrent": 2,
       "rate_per_minute": 6
@@ -116,6 +135,21 @@ The master refuses a bad allowed path list at start.
 Stdio mode serves one named local agent.
 Use `--stdio-agent bot-1` for a local MCP client.
 Local process access is the gate in stdio mode.
+
+The `executors` section maps one scope to one typed executor.
+The only executor kind is `curl`.
+Set `allowed_hosts` to the allowed HTTPS host names.
+The URL must be in the approved `url` claim.
+The master refuses a missing host, a wrong host, or a non-HTTPS URL.
+The executor blocks redirects and never uses a shell.
+The timeout defaults to 15 seconds.
+The stdout limit defaults to 16 KiB.
+The stderr limit defaults to 4 KiB.
+The `execute` result has `status`, `exit_code`, `stdout`, `stderr`, `duration_ms`, and `error`.
+An approved handle allows one execution.
+Request a new approval for each command.
+The audit log records `execute` and `execute_refused` events.
+It never records the URL, command text, or output.
 
 The `providers` section selects one approval provider and one credential provider.
 The OpenBao adapter is the built-in provider in the default build.

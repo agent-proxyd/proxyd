@@ -50,6 +50,19 @@ Startup and fatal messages are JSON lines with a `message` field.
 Audit lines never write a token, credential, reason, or claim value.
 Claim keys only.
 
+## Execute
+
+The master runs approved typed curl requests in its process.
+Each execute call needs one approved handle for the same agent.
+The target URL comes from the approved `url` claim.
+The agent cannot change the target after approval.
+The URL must use HTTPS and match a configured host.
+Curl runs without a shell and blocks redirects.
+The command has bounded time and bounded stdout and stderr.
+The handle allows one execution.
+Audit records hold only event, agent, scope, handle, and status.
+Audit records never hold the URL, command text, output, or a credential.
+
 ## Metrics
 
 Each service has a separate metrics listener on port 9091.

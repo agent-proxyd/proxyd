@@ -20,8 +20,9 @@ The current alpha code has these limits:
 - The master speaks MCP only.
 - The default build includes the OpenBao provider. No non-OpenBao production provider exists yet.
 - The executor runs in the master process.
+- The master runs one configured typed curl executor for approved handles.
 - The minion runtime exists, but no code creates Jobs, manages a queue, or collects minion results yet.
-- The generic `execute` tool and output logging policy are not built yet.
+- The Kubernetes Job queue and output logging policy are not built yet.
 
 The OpenBao provider is optional in the build and in config.
 The core uses provider-neutral approval and credential interfaces.
