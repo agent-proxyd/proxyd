@@ -142,6 +142,7 @@ Set `allowed_hosts` to the allowed HTTPS host names.
 The URL must be in the approved `url` claim.
 The master refuses a missing host, a wrong host, or a non-HTTPS URL.
 The executor blocks redirects and never uses a shell.
+The executor passes the image CA bundle to curl.
 The timeout defaults to 15 seconds.
 The stdout limit defaults to 16 KiB.
 The stderr limit defaults to 4 KiB.

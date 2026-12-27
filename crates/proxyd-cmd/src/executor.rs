@@ -9,6 +9,10 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
 const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+const CA_BUNDLE_PATHS: [&str; 2] = [
+    "/etc/ssl/certs/ca-bundle.crt",
+    "/etc/ssl/certs/ca-certificates.crt",
+];
 const READER_GRACE: Duration = Duration::from_secs(2);
 
 /// One approved execute request.
@@ -42,7 +46,7 @@ impl CommandExecutor for CurlExecutor {
             return MinionResult::rejected(&request.request_id, "url is not allowed");
         }
         let timeout_seconds = config.effective_timeout_seconds();
-        let argv = curl_argv(&request.url, timeout_seconds);
+        let argv = curl_argv(&request.url, timeout_seconds, ca_bundle_path());
         let mut env = std::collections::BTreeMap::new();
         let path = std::env::var("PATH").unwrap_or_else(|_| DEFAULT_PATH.to_string());
         if path.len() <= 4096 {
@@ -101,9 +105,15 @@ pub(crate) fn validate_curl_url(url: &str, allowed_hosts: &[String]) -> Result<(
     Ok(())
 }
 
-fn curl_argv(url: &str, timeout_seconds: u64) -> Vec<String> {
+fn ca_bundle_path() -> Option<&'static str> {
+    CA_BUNDLE_PATHS
+        .into_iter()
+        .find(|path| std::path::Path::new(path).is_file())
+}
+
+fn curl_argv(url: &str, timeout_seconds: u64, ca_bundle: Option<&str>) -> Vec<String> {
     let connect_timeout = timeout_seconds.min(5);
-    vec![
+    let mut argv = vec![
         "curl".to_string(),
         "-fsS".to_string(),
         "--globoff".to_string(),
@@ -113,13 +123,20 @@ fn curl_argv(url: &str, timeout_seconds: u64) -> Vec<String> {
         "=https".to_string(),
         "--proto-redir".to_string(),
         "=https".to_string(),
+    ];
+    if let Some(ca_bundle) = ca_bundle {
+        argv.push("--cacert".to_string());
+        argv.push(ca_bundle.to_string());
+    }
+    argv.extend([
         "--connect-timeout".to_string(),
         connect_timeout.to_string(),
         "--max-time".to_string(),
         timeout_seconds.to_string(),
         "--".to_string(),
         url.to_string(),
-    ]
+    ]);
+    argv
 }
 
 async fn run_local_task(task: &MinionTask) -> MinionResult {
@@ -275,11 +292,18 @@ mod tests {
 
     #[test]
     fn curl_argv_has_no_shell_and_bounds() {
-        let argv = curl_argv("https://wttr.in/London?format=3", 15);
+        let argv = curl_argv(
+            "https://wttr.in/London?format=3",
+            15,
+            Some("/etc/ssl/certs/ca-bundle.crt"),
+        );
         assert_eq!(argv[0], "curl");
         assert!(argv.contains(&"--globoff".to_string()));
         assert!(argv.contains(&"--max-redirs".to_string()));
         assert!(argv.contains(&"=https".to_string()));
+        assert!(argv
+            .windows(2)
+            .any(|pair| { pair == ["--cacert", "/etc/ssl/certs/ca-bundle.crt"] }));
         assert!(argv
             .windows(2)
             .any(|pair| pair == ["--", "https://wttr.in/London?format=3"]));
