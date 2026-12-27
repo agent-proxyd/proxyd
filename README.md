@@ -79,6 +79,14 @@ Run the test provider directly:
 nix develop --command cargo run -p proxyd-auditor -- --listen 127.0.0.1:8080
 ```
 
+Run the live blocked-action acceptance suite against a deployed stack:
+
+```fish
+env PROXYD_TOKEN_FILE=/path/to/token bash tests/acceptance/blocked-actions.sh
+```
+
+See [tests/acceptance/README.md](tests/acceptance/README.md).
+
 Build the binaries and OCI images:
 
 ```fish
